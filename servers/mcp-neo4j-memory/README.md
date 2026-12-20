@@ -43,11 +43,13 @@ The server offers these core tools:
    - No input required
    - Returns: Complete graph with entities and relations
 
-- `search_nodes`
-   - Search for nodes based on a query
+- `search_memories`
+   - Search for memories based on a query; returns the best matches first
    - Input:
      - `query` (string): Search query matching names, types, observations
-   - Returns: Matching subgraph
+     - `limit` (integer, 1-50, default 8): Maximum number of best matches to return
+     - `max_observation_chars` (integer, 0-10000, default 300): Truncate each observation to this length (0 = no truncation); use `find_memories_by_name` for the full, exact observation text
+   - Returns: Matching subgraph, best matches first, observations truncated
 
 - `find_nodes`
    - Find specific nodes by name

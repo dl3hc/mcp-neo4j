@@ -58,10 +58,11 @@ async def test_create_and_read_entities(memory: Neo4jMemory):
 
 @pytest.mark.asyncio
 async def test_create_and_read_relations(memory: Neo4jMemory):
-    # Create test entities
+    # Create test entities (targets need at least one observation - the guard against
+    # dangling empty targets rejects relations to entities without observations)
     test_entities = [
-        Entity(name="Alice", type="Person", observations=[]),
-        Entity(name="Bob", type="Person", observations=[])
+        Entity(name="Alice", type="Person", observations=["Likes chess"]),
+        Entity(name="Bob", type="Person", observations=["Likes hiking"])
     ]
     await memory.create_entities(test_entities)
     
@@ -71,8 +72,8 @@ async def test_create_and_read_relations(memory: Neo4jMemory):
     ]
     
     # Create relation in the graph
-    created_relations = await memory.create_relations(test_relations)
-    assert len(created_relations) == 1
+    applied, warnings = await memory.create_relations(test_relations)
+    assert len(applied) == 1
     
     # Read the graph
     graph: KnowledgeGraph = await memory.read_graph()
@@ -95,8 +96,8 @@ async def test_add_observations(memory: Neo4jMemory):
         ObservationAddition(entityName="Charlie", observations=["New observation 1", "New observation 2"])
     ]
     
-    result = await memory.add_observations(observation_additions)
-    assert len(result) == 1
+    applied, warnings = await memory.add_observations(observation_additions)
+    assert len(applied) == 1
     
     # Read the graph
     graph = await memory.read_graph()
@@ -161,10 +162,11 @@ async def test_delete_entities(memory: Neo4jMemory):
 
 @pytest.mark.asyncio
 async def test_delete_relations(memory: Neo4jMemory):
-    # Create test entities
+    # Create test entities (targets need at least one observation - the guard against
+    # dangling empty targets rejects relations to entities without observations)
     test_entities = [
-        Entity(name="Grace", type="Person", observations=[]),
-        Entity(name="Hank", type="Person", observations=[])
+        Entity(name="Grace", type="Person", observations=["Likes gardening"]),
+        Entity(name="Hank", type="Person", observations=["Likes sailing"])
     ]
     await memory.create_entities(test_entities)
     
@@ -206,6 +208,44 @@ async def test_search_nodes(memory: Neo4jMemory):
     assert "Ian" in entity_names
     assert "coffee" in entity_names
     assert "Jane" not in entity_names
+
+@pytest.mark.asyncio
+async def test_search_memories_limit_order_truncation(memory: Neo4jMemory):
+    # Five entities match "nebula" - more matches than the limit of 2.
+    test_entities = [
+        Entity(name="nebula", type="concept", observations=["nebula is a cloud of gas and dust"]),
+        Entity(name="orion", type="concept", observations=["hosts the nebula region"]),
+        Entity(name="crab", type="concept", observations=["nebula remnant"]),
+        Entity(name="eagle", type="concept", observations=["pillars of the nebula"]),
+        Entity(name="carina", type="concept", observations=["contains the nebula"])
+    ]
+    await memory.create_entities(test_entities)
+
+    # A relation from a match to an entity that does NOT match the query.
+    await memory.create_entities([Entity(name="void", type="region", observations=["empty interstellar space"])])
+    await memory.create_relations([Relation(source="nebula", target="void", relationType="RELATED_TO")])
+
+    result = await memory.search_memories("nebula", limit=2, max_observation_chars=20)
+
+    # Only the best `limit` matches are returned, best match first.
+    assert len(result.entities) == 2
+    assert result.entities[0].name == "nebula"
+
+    # Observations longer than max_observation_chars are truncated with the marker.
+    truncated = [o for e in result.entities for o in e.observations if o.endswith(" …[truncated]")]
+    assert truncated
+    for observation in truncated:
+        assert len(observation) == 20 + len(" …[truncated]")
+
+    # The edge to the non-match stays visible so clients can follow it.
+    assert any(r.source == "nebula" and r.target == "void" for r in result.relations)
+
+@pytest.mark.asyncio
+async def test_search_memories_finds_entities_without_relations(memory: Neo4jMemory):
+    await memory.create_entities([Entity(name="Solo", type="concept", observations=["an isolated quasar note"])])
+    result = await memory.search_memories("quasar")
+    assert [e.name for e in result.entities] == ["Solo"]
+    assert result.relations == []
 
 @pytest.mark.asyncio
 async def test_find_nodes(memory: Neo4jMemory):

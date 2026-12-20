@@ -1,5 +1,5 @@
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from neo4j import AsyncDriver, RoutingControl
 from pydantic import BaseModel, Field
@@ -125,6 +125,47 @@ class ObservationDeletion(BaseModel):
         description="Optimistic-concurrency guard: if set, the write is rejected unless the entity's current _version matches."
     )
 
+# Maximum number of relationships search_memories returns, no matter how many touch a hit.
+MAX_SEARCH_RELATIONS = 50
+
+
+def truncate_observation(text: str, max_chars: int) -> str:
+    """Truncate a single observation to at most `max_chars` characters.
+
+    Text longer than `max_chars` is cut to exactly that length and made to end with the
+    " …[truncated]" marker. `max_chars <= 0` disables truncation (0 = full text).
+    Pure function.
+    """
+    if max_chars <= 0 or len(text) <= max_chars:
+        return text
+    return text[:max_chars] + " …[truncated]"
+
+
+def order_search_relations(relations: List[Dict[str, Any]], hit_names: Set[str]) -> List[Relation]:
+    """Deduplicate, prioritize and cap the relationships returned by a search.
+
+    `relations` are raw {source, target, relationType} maps from the search query; each one
+    touches at least one search hit (the query guarantees that, including edges to
+    non-hits so clients can keep exploring). Duplicates (same source/target/type) are
+    removed, relationships between two hits come first, and at most MAX_SEARCH_RELATIONS
+    are returned. Pure function.
+    """
+    seen: Set[Tuple[str, str, str]] = set()
+    internal: List[Relation] = []
+    external: List[Relation] = []
+    for rel in relations:
+        key = (rel["source"], rel["target"], rel["relationType"])
+        if key in seen:
+            continue
+        seen.add(key)
+        relation = Relation(source=key[0], target=key[1], relationType=key[2])
+        if key[0] in hit_names and key[1] in hit_names:
+            internal.append(relation)
+        else:
+            external.append(relation)
+    return (internal + external)[:MAX_SEARCH_RELATIONS]
+
+
 class Neo4jMemory:
     def __init__(self, neo4j_driver: AsyncDriver, enforce_locks: bool = False):
         self.driver = neo4j_driver
@@ -217,6 +258,11 @@ class Neo4jMemory:
     async def _find_fuzzy_duplicates(self, name: str) -> List[Dict[str, Any]]:
         """Near-duplicate names for a just-created entity, via APOC Jaro-Winkler similarity.
 
+        apoc.text.jaroWinklerDistance returns a DISTANCE (0.0 = identical, larger = less
+        similar), not a similarity - the query converts it with `1 - distance` before the
+        threshold comparison, so the threshold and the returned "similarity" values mean
+        what their names say (higher = more similar).
+
         Read-only, best-effort: scans all :Memory nodes (fine at today's graph size; would
         need an ANN/embedding index instead of a full scan if the graph grows to the point
         this becomes a real cost - not needed yet).
@@ -224,7 +270,7 @@ class Neo4jMemory:
         query = """
         MATCH (other:Memory)
         WHERE other.name <> $name
-        WITH other, apoc.text.jaroWinklerDistance(other.name, $name) AS similarity
+        WITH other, 1 - apoc.text.jaroWinklerDistance(other.name, $name) AS similarity
         WHERE similarity >= $threshold
         RETURN other.name AS name, other.type AS type, similarity
         ORDER BY similarity DESC
@@ -564,10 +610,62 @@ class Neo4jMemory:
         """Read the entire knowledge graph."""
         return await self.load_graph()
 
-    async def search_memories(self, query: str) -> KnowledgeGraph:
-        """Search for memories based on a query with Fulltext Search."""
-        logger.info(f"Searching for memories with query: '{query}'")
-        return await self.load_graph(query)
+    async def search_memories(self, query: str, limit: int = 8, max_observation_chars: int = 300) -> KnowledgeGraph:
+        """Search for memories based on a query with Fulltext Search.
+
+        Returns only the `limit` best matches (fulltext score descending, ties broken by
+        name - the output order is the ranking), with each observation truncated to
+        `max_observation_chars` characters (0 = no truncation). Relationships touching a
+        match are included (at most MAX_SEARCH_RELATIONS, matches-to-matches first), also
+        to non-matches so clients can keep exploring. Use find_memories_by_name for the
+        full, exact observation texts (needed as input to delete_observations).
+        """
+        logger.info(f"Searching for memories with query: '{query}' (limit={limit}, max_observation_chars={max_observation_chars})")
+        # $limit is passed as a query parameter, never string-concatenated.
+        query_text = """
+            CALL db.index.fulltext.queryNodes('search', $query) yield node as entity, score
+            WITH entity, score
+            ORDER BY score DESC, entity.name ASC
+            LIMIT $limit
+            WITH collect(entity) AS hits
+            // No UNWIND over the relations: hits without any relation would vanish with it.
+            RETURN [hit IN hits | {
+                name: hit.name,
+                type: hit.type,
+                observations: hit.observations
+            }] AS nodes,
+            reduce(acc = [], hit IN hits | acc + [(hit)-[r]-() | {
+                source: startNode(r).name,
+                target: endNode(r).name,
+                relationType: type(r)
+            }]) AS relations
+        """
+        result = await self.driver.execute_query(
+            query_text,
+            {"query": query, "limit": limit},
+            routing_control=RoutingControl.READ,
+        )
+
+        if not result.records:
+            return KnowledgeGraph(entities=[], relations=[])
+
+        nodes = result.records[0].get('nodes', list()) or list()
+        relations = result.records[0].get('relations', list()) or list()
+
+        entities = [
+            Entity(
+                name=node['name'],
+                type=node['type'],
+                observations=[truncate_observation(observation, max_observation_chars) for observation in node.get('observations', list())]
+            )
+            for node in nodes if node.get('name')
+        ]
+
+        hit_names = {entity.name for entity in entities}
+        ordered_relations = order_search_relations(relations, hit_names)
+
+        logger.debug(f"Search returned {len(entities)} entities and {len(ordered_relations)} relations")
+        return KnowledgeGraph(entities=entities, relations=ordered_relations)
 
     async def find_memories_by_name(self, names: List[str]) -> KnowledgeGraph:
         """Find specific memories by their names. This does not use fulltext search."""

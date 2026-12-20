@@ -1,10 +1,13 @@
 ## Next
 
 ### Fixed
+* Fixed the fuzzy-duplicate warning in `_find_fuzzy_duplicates`: `apoc.text.jaroWinklerDistance` returns a distance (0 = identical) but was compared against the similarity threshold directly; the query now converts it with `1 - distance`.
+* `search_memories` no longer returns every fulltext match with all observations and all edges: it returns only the best `limit` hits (best first), truncates observations to `max_observation_chars` and caps relationships at 50 (matches-to-matches first, edges to non-matches kept).
 
 ### Changed
 
 ### Added
+* `search_memories`: new optional parameters `limit` (1-50, default 8) and `max_observation_chars` (0-10000, default 300, 0 = no truncation). Full, exact observation texts (needed as input to `delete_observations`) remain available via `find_memories_by_name`.
 
 ## v0.4.5
 

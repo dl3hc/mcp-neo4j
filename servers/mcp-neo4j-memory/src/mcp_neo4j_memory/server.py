@@ -395,12 +395,20 @@ def create_mcp_server(memory: Neo4jMemory, namespace: str = "") -> FastMCP:
                                           destructiveHint=False,
                                           idempotentHint=True,
                                           openWorldHint=True))
-    async def search_memories(query: str = Field(..., description="Fulltext search query to find entities by name, type, or observations")) -> ToolResult:
+    async def search_memories(
+        query: str = Field(..., description="Fulltext search query to find entities by name, type, or observations"),
+        limit: int = Field(default=8, ge=1, le=50, description="Maximum number of best matches to return (1-50, default 8). Matches are returned best-first."),
+        max_observation_chars: int = Field(default=300, ge=0, le=10000, description="Truncate each observation to this many characters (0-10000, default 300, 0 = no truncation). Use find_memories_by_name for the full, exact observation text."),
+    ) -> ToolResult:
         """Search for entities in the knowledge graph using fulltext search.
 
         Searches across entity names, types, and observations using Neo4j's fulltext index.
         Returns matching entities and their related connections. Supports partial matches
         and multiple search terms.
+
+        Returns the best matches first (at most `limit`) with observations truncated to
+        `max_observation_chars`. The full, exact observation text - needed as input to
+        delete_observations - is available via find_memories_by_name.
 
         Returns:
             KnowledgeGraph: Subgraph containing matching entities and their relationships
@@ -414,7 +422,7 @@ def create_mcp_server(memory: Neo4jMemory, namespace: str = "") -> FastMCP:
         """
         logger.info(f"MCP tool: search_memories ('{query}')")
         try:
-            result = await memory.search_memories(query)
+            result = await memory.search_memories(query, limit=limit, max_observation_chars=max_observation_chars)
             return ToolResult(content=[TextContent(type="text", text=result.model_dump_json())],
                               structured_content=result)
         except Neo4jError as e:

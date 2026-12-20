@@ -1,5 +1,6 @@
 import pytest
 from unittest.mock import Mock, AsyncMock
+from pydantic import ValidationError
 
 from mcp_neo4j_memory.server import format_namespace, create_mcp_server
 from mcp_neo4j_memory.neo4j_memory import Neo4jMemory, KnowledgeGraph
@@ -174,13 +175,62 @@ class TestNamespacing:
         """Test that namespaced and default servers have the same number of tools."""
         default_server = create_mcp_server(mock_memory)
         namespaced_server = create_mcp_server(mock_memory, namespace="test")
-        
+
         default_tools = await default_server.get_tools()
         namespaced_tools = await namespaced_server.get_tools()
-        
+
         # Should have the same number of tools
         assert len(default_tools) == len(namespaced_tools)
-        
+
         # Verify we have the expected number of tools (9 original + 3 lock + 3 traversal)
         assert len(default_tools) == 15
         assert len(namespaced_tools) == 15
+
+
+class TestSearchMemoriesToolParameters:
+    """Parameter bounds of the search_memories tool: limit (1-50, default 8) and
+    max_observation_chars (0-10000, default 300)."""
+
+    @pytest.fixture
+    def mock_memory(self):
+        """Create a mock Neo4jMemory for testing."""
+        memory = Mock(spec=Neo4jMemory)
+        memory.driver = Mock()
+        knowledge_graph = KnowledgeGraph(entities=[], relations=[])
+        memory.search_memories = AsyncMock(return_value=knowledge_graph)
+        return memory
+
+    @pytest.mark.asyncio
+    async def test_tool_passes_defaults(self, mock_memory):
+        """Omitted parameters fall back to limit=8 and max_observation_chars=300."""
+        server = create_mcp_server(mock_memory)
+        tools = await server.get_tools()
+        await tools["search_memories"].run({"query": "engineer"})
+        mock_memory.search_memories.assert_awaited_once_with("engineer", limit=8, max_observation_chars=300)
+
+    @pytest.mark.asyncio
+    async def test_tool_accepts_boundary_values(self, mock_memory):
+        """The inclusive bounds 1/50 for limit and 0/10000 for max_observation_chars work."""
+        server = create_mcp_server(mock_memory)
+        tools = await server.get_tools()
+        tool = tools["search_memories"]
+        await tool.run({"query": "x", "limit": 1, "max_observation_chars": 0})
+        await tool.run({"query": "x", "limit": 50, "max_observation_chars": 10000})
+        assert mock_memory.search_memories.await_count == 2
+        mock_memory.search_memories.assert_awaited_with("x", limit=50, max_observation_chars=10000)
+
+    @pytest.mark.asyncio
+    async def test_tool_rejects_out_of_range_parameters(self, mock_memory):
+        """limit=0/51 and max_observation_chars=-1/10001 are rejected by validation."""
+        server = create_mcp_server(mock_memory)
+        tools = await server.get_tools()
+        tool = tools["search_memories"]
+        for bad_arguments in (
+            {"query": "x", "limit": 0},
+            {"query": "x", "limit": 51},
+            {"query": "x", "max_observation_chars": -1},
+            {"query": "x", "max_observation_chars": 10001},
+        ):
+            with pytest.raises(ValidationError):
+                await tool.run(bad_arguments)
+        mock_memory.search_memories.assert_not_awaited()
