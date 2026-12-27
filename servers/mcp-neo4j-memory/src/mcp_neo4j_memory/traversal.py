@@ -19,7 +19,7 @@ logger.setLevel(logging.INFO)
 
 MAX_NEIGHBOR_DEPTH = 4
 DEFAULT_NEIGHBOR_DEPTH = 2
-MAX_PATH_DEPTH = 10
+MAX_PATH_DEPTH = 25
 DEFAULT_PATH_DEPTH = 10
 NEIGHBOR_NODE_LIMIT = 200
 DEFAULT_OBSERVATION_CHARS = 300
@@ -167,7 +167,8 @@ class Neo4jTraversal:
         confirmed present.
 
         avoid names entities the path must not pass through. The endpoints themselves are
-        exempt. maxDepth is echoed so "not found" reads as "not within N hops".
+        exempt. maxDepth is echoed so "not found" reads as "not within N hops", and
+        deeperSearchPossible tells whether a retry with a larger max_depth is allowed.
         """
         safe_types = _validate_relation_types(edge_types)
         _validate_direction(direction)
@@ -183,7 +184,8 @@ class Neo4jTraversal:
         to_found = to_name in found_names
         outcome: Dict[str, Any] = {
             "found": False, "fromFound": from_found, "toFound": to_found,
-            "maxDepth": max_depth, "nodes": [], "relations": [], "length": None,
+            "maxDepth": max_depth, "deeperSearchPossible": False,
+            "nodes": [], "relations": [], "length": None,
         }
         if not (from_found and to_found):
             return outcome
@@ -217,6 +219,8 @@ class Neo4jTraversal:
         if result.records:
             record = result.records[0]
             outcome.update(found=True, nodes=record["nodes"], relations=record["relations"], length=record["length"])
+        else:
+            outcome["deeperSearchPossible"] = max_depth < MAX_PATH_DEPTH
         return outcome
 
     async def get_map(self) -> Dict[str, Any]:
@@ -283,7 +287,7 @@ def register_traversal_tools(mcp: FastMCP, traversal: Neo4jTraversal, namespace_
     async def find_path(
         from_entity: str = Field(..., description="Exact name of the starting entity"),
         to_entity: str = Field(..., description="Exact name of the target entity"),
-        max_depth: int = Field(default=DEFAULT_PATH_DEPTH, ge=1, description=f"Maximum hops to search (server-capped at {MAX_PATH_DEPTH})"),
+        max_depth: int = Field(default=DEFAULT_PATH_DEPTH, ge=1, description=f"Maximum hops to search (server-capped at {MAX_PATH_DEPTH}). Raise it only if the default finds nothing"),
         edge_types: Optional[list[str]] = Field(default=None, description="Restrict the path to these relation types; omit for all types"),
         direction: Direction = Field(default="any", description="Follow edges in 'any' direction, only 'outgoing' or only 'incoming', as seen from from_entity"),
         avoid: Optional[list[str]] = Field(default=None, description="Entity names the path must not pass through, e.g. a hub such as the user's own person node"),
@@ -294,7 +298,9 @@ def register_traversal_tools(mcp: FastMCP, traversal: Neo4jTraversal, namespace_
         manually chain 1-hop lookups and infer the connection from prose. A path through a
         hub ("A belongs to X, B belongs to X") rarely explains anything: call again with
         avoid=[X] to get the substantive connection. found=false only means that there is
-        no path within maxDepth hops under the given filters.
+        no path within maxDepth hops under the given filters. If deeperSearchPossible is
+        true, a longer path may exist: call again with a larger max_depth if it matters.
+        Very long paths rarely explain much.
         """
         logger.info(f"MCP tool: find_path ({from_entity} -> {to_entity})")
         try:
