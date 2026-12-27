@@ -15,6 +15,7 @@
 * Traversal tools return JSON instead of Python `repr` as text content.
 
 ### Added
+* `apply_changes`: several writes as one transaction, all or nothing. Locks and versions are always enforced, missing entities, observations and relations are errors, and repeating a `change_id` does not apply the change twice.
 * `get_neighbors`: `distance` per node (nearest first), `truncated` flag and `max_observation_chars` parameter.
 * `read_graph`, `search_memories`, `find_memories_by_name`: `version` per entity, to be passed as `expectedVersion` on a later write. It replaces the always empty `expectedVersion` field in these responses.
 * `find_path`: `direction` and `avoid` (entities the path must not pass through, e.g. hubs) parameters.

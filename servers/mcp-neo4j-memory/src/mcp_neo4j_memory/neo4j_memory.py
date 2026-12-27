@@ -211,7 +211,11 @@ class Neo4jMemory:
                 "CREATE INDEX memory_lock_expiry IF NOT EXISTS FOR (m:Memory) ON (m._lock_expires_at)",
                 routing_control=RoutingControl.WRITE,
             )
-            logger.info("Ensured :Memory(name) uniqueness constraint and lock-expiry index")
+            await self.driver.execute_query(
+                "CREATE CONSTRAINT memory_change_unique IF NOT EXISTS FOR (c:MemoryChange) REQUIRE c.id IS UNIQUE",
+                routing_control=RoutingControl.WRITE,
+            )
+            logger.info("Ensured :Memory(name) and :MemoryChange(id) uniqueness constraints and lock-expiry index")
         except Exception as e:
             logger.debug(f"Constraint/index creation: {e}")
 

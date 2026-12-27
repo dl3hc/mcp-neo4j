@@ -66,6 +66,7 @@ class TestNamespacing:
             "test-ns-delete_relations",
             "test-ns-search_memories",
             "test-ns-find_memories_by_name",
+            "test-ns-apply_changes",
             "test-ns-acquire_lock",
             "test-ns-release_lock",
             "test-ns-lock_status",
@@ -91,6 +92,7 @@ class TestNamespacing:
             "delete_relations",
             "search_memories",
             "find_memories_by_name",
+            "apply_changes",
             "acquire_lock",
             "release_lock",
             "lock_status",
@@ -182,9 +184,9 @@ class TestNamespacing:
         # Should have the same number of tools
         assert len(default_tools) == len(namespaced_tools)
 
-        # Verify we have the expected number of tools (9 original + 3 lock + 3 traversal)
-        assert len(default_tools) == 15
-        assert len(namespaced_tools) == 15
+        # Verify we have the expected number of tools (9 original + 1 change + 3 lock + 3 traversal)
+        assert len(default_tools) == 16
+        assert len(namespaced_tools) == 16
 
 
 class TestSearchMemoriesToolParameters:
