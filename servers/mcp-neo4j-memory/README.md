@@ -106,6 +106,31 @@ The server offers these core tools:
        - `observations` (array of strings): Observations to remove
    - Returns: Success confirmation
 
+#### 🧭 Traversal Tools
+
+Require the [APOC](https://neo4j.com/docs/apoc/current/) plugin.
+
+- `get_neighbors`
+   - Neighborhood around one or more entities, up to 4 hops
+   - Input:
+     - `names` (array of strings): Seed entities
+     - `depth` (int, default 2)
+     - `edge_types` (array of strings, optional): Only follow and return these relation types
+     - `direction` (`any` | `outgoing` | `incoming`, default `any`)
+     - `include_observations` (bool, default false), `max_observation_chars` (int, default 300, 0 = full text)
+   - Returns: Per seed the reachable nodes with hop `distance` (nearest first), the relations between them, and `truncated` if more than 200 nodes were in range
+
+- `find_path`
+   - Shortest path between two entities, up to 10 hops
+   - Input:
+     - `from_entity`, `to_entity` (string)
+     - `max_depth` (int, default 10), `edge_types`, `direction`: as above
+     - `avoid` (array of strings, optional): Entities the path must not pass through. Useful for hubs that connect everything without explaining anything
+   - Returns: Ordered nodes and typed relations; `found: false` means no path within `maxDepth` under the given filters
+
+- `get_map`
+   - Names, types and relations of the whole graph, without observations
+
 ## 🔧 Usage with Claude Desktop
 
 ### 💾 Installation
