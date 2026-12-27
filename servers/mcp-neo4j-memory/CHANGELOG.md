@@ -10,7 +10,7 @@
 * `add_observations`, `delete_observations`: with `expectedVersion`, a second item for the same entity in one call was dropped but reported as applied.
 
 ### Changed
-* `find_path`: maximum and default depth raised from 5 to 10; the response echoes `maxDepth`.
+* `find_path`: default depth raised from 5 to 10 and maximum from 5 to 25; the response echoes `maxDepth`, and `deeperSearchPossible` tells whether a search without result can be repeated with a larger `max_depth`.
 * `get_neighbors`: with `include_observations`, observations are truncated to 300 characters by default (see `max_observation_chars`).
 * Traversal tools return JSON instead of Python `repr` as text content.
 

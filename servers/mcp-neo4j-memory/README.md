@@ -130,9 +130,9 @@ Require the [APOC](https://neo4j.com/docs/apoc/current/) plugin.
    - Shortest path between two entities, up to 10 hops
    - Input:
      - `from_entity`, `to_entity` (string)
-     - `max_depth` (int, default 10), `edge_types`, `direction`: as above
+     - `max_depth` (int, default 10, max 25), `edge_types`, `direction`: as above
      - `avoid` (array of strings, optional): Entities the path must not pass through. Useful for hubs that connect everything without explaining anything
-   - Returns: Ordered nodes and typed relations; `found: false` means no path within `maxDepth` under the given filters
+   - Returns: Ordered nodes and typed relations; `found: false` means no path within `maxDepth` under the given filters, and `deeperSearchPossible: true` that a retry with a larger `max_depth` is allowed
 
 - `get_map`
    - Names, types and relations of the whole graph, without observations

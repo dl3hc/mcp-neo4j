@@ -131,6 +131,32 @@ async def test_find_path_direction(traversal):
 async def test_find_path_depth_limit_is_reported(traversal):
     result = await traversal.find_path("Parent", "Far", max_depth=3, avoid=["Hub"])
     assert result["found"] is False and result["maxDepth"] == 3
+    assert result["deeperSearchPossible"] is True
+
+
+@pytest.mark.asyncio
+async def test_find_path_can_search_deeper_on_request(traversal, driver):
+    """A chain of 25 hops: missed by default, found with a larger max_depth, 26 hops never."""
+    await driver.execute_query("""
+        UNWIND range(0, 26) AS i CREATE (:Memory {name: 'L' + toString(i), type: 't', observations: ['x']})
+    """)
+    await driver.execute_query("""
+        UNWIND range(0, 25) AS i
+        MATCH (a:Memory {name: 'L' + toString(i)}), (b:Memory {name: 'L' + toString(i + 1)})
+        CREATE (a)-[:PRECEDES]->(b)
+    """)
+    default = await traversal.find_path("L0", "L25")
+    assert (default["found"], default["maxDepth"], default["deeperSearchPossible"]) == (False, 10, True)
+    deeper = await traversal.find_path("L0", "L25", max_depth=25)
+    assert (deeper["found"], deeper["length"], deeper["deeperSearchPossible"]) == (True, 25, False)
+    capped = await traversal.find_path("L0", "L26", max_depth=99)
+    assert (capped["found"], capped["maxDepth"], capped["deeperSearchPossible"]) == (False, 25, False)
+
+
+@pytest.mark.asyncio
+async def test_find_path_missing_entity_does_not_suggest_deeper_search(traversal):
+    result = await traversal.find_path("Seed", "Ghost")
+    assert result["found"] is False and result["deeperSearchPossible"] is False
 
 
 @pytest.mark.asyncio
