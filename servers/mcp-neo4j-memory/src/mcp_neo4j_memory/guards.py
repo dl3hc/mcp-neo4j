@@ -84,6 +84,23 @@ def dedup_hint(matches: List[Dict[str, Any]]) -> Optional[str]:
     )
 
 
+def take_write_lock(first: str, second: Optional[str] = None) -> str:
+    """Cypher clause that takes Neo4j's own write lock on one or two nodes.
+
+    Neo4j reads without locking. A guard that is checked before the first write therefore
+    sees a state that a concurrent transaction may be changing, and several callers pass the
+    same check. Embed this before the WITH that evaluates lock or version conditions.
+
+    Two nodes are locked in name order, so that opposite edges (A->B and B->A) written at the
+    same time wait for each other instead of deadlocking. For the same reason, callers sort
+    batches by entity name.
+    """
+    nodes = f"[{first}]" if second is None else (
+        f"CASE WHEN {first}.name < {second}.name THEN [{first}, {second}] ELSE [{second}, {first}] END"
+    )
+    return f"FOREACH (n IN {nodes} | SET n._lock_probe = true REMOVE n._lock_probe)"
+
+
 def lock_guard_clause(var: str) -> str:
     """Cypher boolean expression: True if `var` is unlocked or locked by the requesting agent.
 

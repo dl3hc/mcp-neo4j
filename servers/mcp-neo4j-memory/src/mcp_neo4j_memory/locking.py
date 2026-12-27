@@ -3,6 +3,8 @@ from typing import Any, Dict, List, Optional
 
 from neo4j import AsyncDriver, RoutingControl
 
+from . import guards
+
 logger = logging.getLogger('mcp_neo4j_memory')
 logger.setLevel(logging.INFO)
 
@@ -51,13 +53,10 @@ class Neo4jLocking:
         their own backoff rather than blocking the server.
         """
         ttl_ms = clamp_ttl(ttl_seconds) * 1000
-        query = """
+        query = f"""
         UNWIND $names AS name
-        MATCH (e:Memory {name: name})
-        // Neo4j reads without locking: without this write first, concurrent callers all see
-        // the node as free. The write takes the node's lock before the check below.
-        SET e._lock_probe = true
-        REMOVE e._lock_probe
+        MATCH (e:Memory {{name: name}})
+        {guards.take_write_lock("e")}
         WITH e,
              (e._lock_owner IS NULL
               OR e._lock_expires_at < timestamp()
