@@ -1,6 +1,7 @@
+import json
 import logging
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from neo4j import AsyncDriver, RoutingControl
 from neo4j.exceptions import Neo4jError
@@ -11,14 +12,19 @@ from fastmcp.exceptions import ToolError
 from fastmcp.tools.tool import ToolResult
 from mcp.types import TextContent, ToolAnnotations
 
+from .neo4j_memory import truncate_observation
+
 logger = logging.getLogger('mcp_neo4j_memory')
 logger.setLevel(logging.INFO)
 
 MAX_NEIGHBOR_DEPTH = 4
 DEFAULT_NEIGHBOR_DEPTH = 2
-MAX_PATH_DEPTH = 5
-DEFAULT_PATH_DEPTH = 5
+MAX_PATH_DEPTH = 10
+DEFAULT_PATH_DEPTH = 10
 NEIGHBOR_NODE_LIMIT = 200
+DEFAULT_OBSERVATION_CHARS = 300
+
+Direction = Literal["any", "outgoing", "incoming"]
 
 _SAFE_IDENTIFIER = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$')
 
@@ -29,21 +35,23 @@ def clamp_depth(depth: Optional[int], maximum: int, default: int) -> int:
     return max(1, min(int(depth), maximum))
 
 
-def _safe_relation_types(edge_types: Optional[List[str]]) -> List[str]:
-    """Filter to identifiers matching the same pattern Relation.relationType enforces.
+def _validate_relation_types(edge_types: Optional[List[str]]) -> List[str]:
+    """Reject anything that is not an identifier as Relation.relationType enforces it.
 
-    edge_types may come straight from tool input, not through the pydantic-validated
-    Relation model, so this is the one place that has to defend against a caller trying
-    to smuggle arbitrary Cypher into a relationship-type pattern (which - unlike node
-    property values - cannot be parameterized and must be embedded as literal text).
+    edge_types comes straight from tool input, and relationship types cannot be
+    parameterized in a Cypher pattern, so this is the injection guard. It raises instead
+    of dropping bad entries: a dropped filter silently widens the search to all types.
     """
-    if not edge_types:
-        return []
-    safe = [t for t in edge_types if _SAFE_IDENTIFIER.match(t)]
-    dropped = set(edge_types) - set(safe)
-    if dropped:
-        logger.warning(f"traversal: dropped invalid edge_types {dropped}")
-    return safe
+    invalid = [t for t in edge_types or [] if not _SAFE_IDENTIFIER.fullmatch(t)]
+    if invalid:
+        raise ValueError(f"invalid edge_types {invalid}: use names like HAS_PART")
+    return list(edge_types or [])
+
+
+def _validate_direction(direction: str) -> str:
+    if direction not in ("any", "outgoing", "incoming"):
+        raise ValueError(f"invalid direction '{direction}': use 'any', 'outgoing' or 'incoming'")
+    return direction
 
 
 class Neo4jTraversal:
@@ -60,12 +68,11 @@ class Neo4jTraversal:
     @staticmethod
     def _relationship_filter(edge_types: Optional[List[str]], direction: str) -> str:
         """Build an APOC relationshipFilter value - passed as a query parameter, never embedded."""
-        types = "|".join(edge_types) if edge_types else ""
-        if direction == "outgoing":
-            return f"{types}>" if types else ">"
-        if direction == "incoming":
-            return f"<{types}" if types else "<"
-        return types
+        _validate_direction(direction)
+        # APOC binds < and > to a single type: "A|B>" would leave A undirected.
+        prefix = "<" if direction == "incoming" else ""
+        suffix = ">" if direction == "outgoing" else ""
+        return "|".join(f"{prefix}{t}{suffix}" for t in edge_types or [""])
 
     async def get_neighbors(
         self,
@@ -74,58 +81,73 @@ class Neo4jTraversal:
         edge_types: Optional[List[str]] = None,
         direction: str = "any",
         include_observations: bool = False,
+        max_observation_chars: int = DEFAULT_OBSERVATION_CHARS,
     ) -> List[Dict[str, Any]]:
-        """Depth-bounded neighborhood per seed name, via apoc.path.subgraphAll.
+        """Depth-bounded neighborhood per seed name, via a breadth-first apoc.path.spanningTree.
 
-        Returns one entry per seed: {seed, found, nodes, relations}. depth is clamped to
-        MAX_NEIGHBOR_DEPTH server-side regardless of what is requested.
+        Returns one entry per seed: {seed, found, truncated, nodes, relations}. Each node
+        carries its hop distance from the seed, nearest first. Relations are all edges
+        between the returned nodes (seed included) that match edge_types. depth is clamped
+        to MAX_NEIGHBOR_DEPTH; truncated tells that NEIGHBOR_NODE_LIMIT cut off nodes.
         """
         depth = clamp_depth(depth, MAX_NEIGHBOR_DEPTH, DEFAULT_NEIGHBOR_DEPTH)
-        rel_filter = self._relationship_filter(edge_types, direction)
-        # Plain MATCH (not OPTIONAL MATCH): apoc.path.subgraphAll errors on a null start
-        # node, so a seed that doesn't exist simply produces no row here - missing seeds
-        # are filled in below on the Python side instead.
+        safe_types = _validate_relation_types(edge_types)
+        # spanningTree also yields the seed itself, and one extra row reveals truncation.
         query = """
         UNWIND $names AS name
         MATCH (start:Memory {name: name})
-        CALL apoc.path.subgraphAll(start, {
+        CALL apoc.path.spanningTree(start, {
             relationshipFilter: $relFilter,
+            labelFilter: '+Memory',
+            minLevel: 0,
             maxLevel: $depth,
-            limit: $limit
+            limit: $limit + 2
         })
-        YIELD nodes, relationships
-        RETURN name AS seed,
-               [n IN nodes WHERE n.name <> name | {
-                   name: n.name, type: n.type,
-                   observations: CASE WHEN $includeObs THEN n.observations ELSE null END
+        YIELD path
+        WITH name, last(nodes(path)) AS node, length(path) AS distance
+        ORDER BY distance, node.name
+        WITH name, collect({node: node, distance: distance}) AS reached
+        WITH name, reached[0..$limit + 1] AS kept, size(reached) > $limit + 1 AS truncated
+        WITH name, kept, truncated, [k IN kept | k.node] AS members
+        RETURN name AS seed, truncated,
+               [k IN kept WHERE k.distance > 0 | {
+                   name: k.node.name, type: k.node.type, distance: k.distance,
+                   observations: CASE WHEN $includeObs THEN coalesce(k.node.observations, []) END
                }] AS nodes,
-               [r IN relationships | {
-                   source: startNode(r).name, target: endNode(r).name, relationType: type(r)
-               }] AS relations
+               reduce(acc = [], a IN members | acc + [
+                   (a)-[r]->(b:Memory) WHERE b IN members AND (size($types) = 0 OR type(r) IN $types) |
+                   {source: a.name, target: b.name, relationType: type(r)}
+               ]) AS relations
         """
         result = await self.driver.execute_query(
             query,
             {
-                "names": names,
-                "relFilter": rel_filter,
+                "names": list(dict.fromkeys(names)),
+                "relFilter": self._relationship_filter(safe_types, direction),
+                "types": safe_types,
                 "depth": depth,
                 "limit": NEIGHBOR_NODE_LIMIT,
                 "includeObs": include_observations,
             },
             routing_control=RoutingControl.READ,
         )
-        rows = [
-            {
-                "seed": record.get("seed"),
-                "found": True,
-                "nodes": record.get("nodes") or [],
-                "relations": record.get("relations") or [],
-            }
-            for record in result.records
-        ]
-        found = {row["seed"] for row in rows}
-        for missing in [n for n in names if n not in found]:
-            rows.append({"seed": missing, "found": False, "nodes": [], "relations": []})
+        by_seed = {record["seed"]: record for record in result.records}
+        rows = []
+        for name in dict.fromkeys(names):
+            record = by_seed.get(name)
+            if record is None:
+                rows.append({"seed": name, "found": False, "truncated": False, "nodes": [], "relations": []})
+                continue
+            nodes = []
+            for node in record["nodes"]:
+                observations = node.pop("observations")
+                if include_observations:
+                    node["observations"] = [truncate_observation(o, max_observation_chars) for o in observations]
+                nodes.append(node)
+            rows.append({
+                "seed": name, "found": True, "truncated": record["truncated"],
+                "nodes": nodes, "relations": record["relations"],
+            })
         return rows
 
     async def find_path(
@@ -134,6 +156,8 @@ class Neo4jTraversal:
         to_name: str,
         max_depth: int = DEFAULT_PATH_DEPTH,
         edge_types: Optional[List[str]] = None,
+        direction: str = "any",
+        avoid: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         """Shortest path between two named entities, as an ordered, typed edge list.
 
@@ -141,7 +165,12 @@ class Neo4jTraversal:
         null endpoint is not a reliably-defined no-op across Neo4j versions, so this never
         risks invoking it on a missing node - a plain MATCH only runs once both are
         confirmed present.
+
+        avoid names entities the path must not pass through. The endpoints themselves are
+        exempt. maxDepth is echoed so "not found" reads as "not within N hops".
         """
+        safe_types = _validate_relation_types(edge_types)
+        _validate_direction(direction)
         max_depth = clamp_depth(max_depth, MAX_PATH_DEPTH, DEFAULT_PATH_DEPTH)
 
         existence = await self.driver.execute_query(
@@ -152,32 +181,43 @@ class Neo4jTraversal:
         found_names = set(existence.records[0].get("found") or []) if existence.records else set()
         from_found = from_name in found_names
         to_found = to_name in found_names
-        if not (from_found and to_found):
-            return {"found": False, "fromFound": from_found, "toFound": to_found, "nodes": [], "relations": [], "length": None}
-
-        safe_types = _safe_relation_types(edge_types)
-        type_pattern = (":" + "|".join(safe_types)) if safe_types else ""
-        query = f"""
-        MATCH (a:Memory {{name: $from}}), (b:Memory {{name: $to}})
-        MATCH p = shortestPath((a)-[{type_pattern}*..{max_depth}]-(b))
-        RETURN [n IN nodes(p) | {{name: n.name, type: n.type}}] AS nodes,
-               [r IN relationships(p) | {{source: startNode(r).name, target: endNode(r).name, relationType: type(r)}}] AS relations,
-               length(p) AS length
-        """
-        result = await self.driver.execute_query(
-            query, {"from": from_name, "to": to_name}, routing_control=RoutingControl.READ,
-        )
-        if not result.records:
-            return {"found": False, "fromFound": True, "toFound": True, "nodes": [], "relations": [], "length": None}
-        record = result.records[0]
-        return {
-            "found": True,
-            "fromFound": True,
-            "toFound": True,
-            "nodes": record.get("nodes") or [],
-            "relations": record.get("relations") or [],
-            "length": record.get("length"),
+        outcome: Dict[str, Any] = {
+            "found": False, "fromFound": from_found, "toFound": to_found,
+            "maxDepth": max_depth, "nodes": [], "relations": [], "length": None,
         }
+        if not (from_found and to_found):
+            return outcome
+
+        if from_name == to_name:
+            # shortestPath() raises when both endpoints are the same node.
+            query = """
+            MATCH (n:Memory {name: $from})
+            RETURN [{name: n.name, type: n.type}] AS nodes, [] AS relations, 0 AS length
+            """
+        else:
+            type_pattern = (":" + "|".join(safe_types)) if safe_types else ""
+            left = "<-" if direction == "incoming" else "-"
+            right = "->" if direction == "outgoing" else "-"
+            query = f"""
+            MATCH (a:Memory {{name: $from}}), (b:Memory {{name: $to}})
+            MATCH p = shortestPath((a){left}[{type_pattern}*..{max_depth}]{right}(b))
+            WHERE all(n IN nodes(p) WHERE n:Memory AND NOT n.name IN $avoid)
+            RETURN [n IN nodes(p) | {{name: n.name, type: n.type}}] AS nodes,
+                   [r IN relationships(p) | {{source: startNode(r).name, target: endNode(r).name, relationType: type(r)}}] AS relations,
+                   length(p) AS length
+            """
+        result = await self.driver.execute_query(
+            query,
+            {
+                "from": from_name, "to": to_name,
+                "avoid": [n for n in avoid or [] if n not in (from_name, to_name)],
+            },
+            routing_control=RoutingControl.READ,
+        )
+        if result.records:
+            record = result.records[0]
+            outcome.update(found=True, nodes=record["nodes"], relations=record["relations"], length=record["length"])
+        return outcome
 
     async def get_map(self) -> Dict[str, Any]:
         """Whole-graph orientation: names + types + edges only, no observation text.
@@ -212,19 +252,23 @@ def register_traversal_tools(mcp: FastMCP, traversal: Neo4jTraversal, namespace_
         names: list[str] = Field(..., description="Seed entity names to expand the neighborhood from"),
         depth: int = Field(default=2, ge=1, description=f"Hops to traverse from each seed (server-capped at {MAX_NEIGHBOR_DEPTH})"),
         edge_types: Optional[list[str]] = Field(default=None, description="Restrict traversal to these relation types; omit for all types"),
-        direction: str = Field(default="any", description="'any', 'outgoing', or 'incoming'"),
-        include_observations: bool = Field(default=False, description="Include full observation text per node (default: structure only)"),
+        direction: Direction = Field(default="any", description="Follow edges in 'any' direction, only 'outgoing' or only 'incoming', as seen from the seed"),
+        include_observations: bool = Field(default=False, description="Include observation text per node (default: structure only)"),
+        max_observation_chars: int = Field(default=DEFAULT_OBSERVATION_CHARS, ge=0, le=10000, description="Truncate each observation to this many characters (0 = full text)"),
     ) -> ToolResult:
         """Depth-bounded neighborhood around one or more seed entities.
 
         Use this instead of chaining find_memories_by_name calls when you need more than
-        1 hop of context. Returns, per seed, the reachable nodes and the typed edges
-        connecting them - structure only unless include_observations is set.
+        1 hop of context. Returns, per seed, the reachable nodes with their hop distance
+        (nearest first) and the typed edges connecting them - structure only unless
+        include_observations is set. Start with structure, then read the relevant nodes
+        with find_memories_by_name. truncated=true means more nodes exist: narrow with
+        edge_types, direction or a smaller depth.
         """
         logger.info(f"MCP tool: get_neighbors ({len(names)} seeds, depth={depth})")
         try:
-            result = await traversal.get_neighbors(names, depth, edge_types, direction, include_observations)
-            return ToolResult(content=[TextContent(type="text", text=str(result))], structured_content={"result": result})
+            result = await traversal.get_neighbors(names, depth, edge_types, direction, include_observations, max_observation_chars)
+            return ToolResult(content=[TextContent(type="text", text=json.dumps(result, ensure_ascii=False))], structured_content={"result": result})
         except Neo4jError as e:
             logger.error(f"Neo4j error in get_neighbors: {e}")
             raise ToolError(f"Neo4j error in get_neighbors: {e}")
@@ -239,18 +283,23 @@ def register_traversal_tools(mcp: FastMCP, traversal: Neo4jTraversal, namespace_
     async def find_path(
         from_entity: str = Field(..., description="Exact name of the starting entity"),
         to_entity: str = Field(..., description="Exact name of the target entity"),
-        max_depth: int = Field(default=5, ge=1, description=f"Maximum hops to search (server-capped at {MAX_PATH_DEPTH})"),
+        max_depth: int = Field(default=DEFAULT_PATH_DEPTH, ge=1, description=f"Maximum hops to search (server-capped at {MAX_PATH_DEPTH})"),
         edge_types: Optional[list[str]] = Field(default=None, description="Restrict the path to these relation types; omit for all types"),
+        direction: Direction = Field(default="any", description="Follow edges in 'any' direction, only 'outgoing' or only 'incoming', as seen from from_entity"),
+        avoid: Optional[list[str]] = Field(default=None, description="Entity names the path must not pass through, e.g. a hub such as the user's own person node"),
     ) -> ToolResult:
         """Shortest path between two named entities, as an ordered, typed edge list.
 
         Answers "how is A connected to C" directly, instead of requiring the model to
-        manually chain 1-hop lookups and infer the connection from prose.
+        manually chain 1-hop lookups and infer the connection from prose. A path through a
+        hub ("A belongs to X, B belongs to X") rarely explains anything: call again with
+        avoid=[X] to get the substantive connection. found=false only means that there is
+        no path within maxDepth hops under the given filters.
         """
         logger.info(f"MCP tool: find_path ({from_entity} -> {to_entity})")
         try:
-            result = await traversal.find_path(from_entity, to_entity, max_depth, edge_types)
-            return ToolResult(content=[TextContent(type="text", text=str(result))], structured_content={"result": result})
+            result = await traversal.find_path(from_entity, to_entity, max_depth, edge_types, direction, avoid)
+            return ToolResult(content=[TextContent(type="text", text=json.dumps(result, ensure_ascii=False))], structured_content={"result": result})
         except Neo4jError as e:
             logger.error(f"Neo4j error in find_path: {e}")
             raise ToolError(f"Neo4j error in find_path: {e}")
@@ -271,7 +320,7 @@ def register_traversal_tools(mcp: FastMCP, traversal: Neo4jTraversal, namespace_
         logger.info("MCP tool: get_map")
         try:
             result = await traversal.get_map()
-            return ToolResult(content=[TextContent(type="text", text=str(result))], structured_content={"result": result})
+            return ToolResult(content=[TextContent(type="text", text=json.dumps(result, ensure_ascii=False))], structured_content={"result": result})
         except Neo4jError as e:
             logger.error(f"Neo4j error in get_map: {e}")
             raise ToolError(f"Neo4j error in get_map: {e}")

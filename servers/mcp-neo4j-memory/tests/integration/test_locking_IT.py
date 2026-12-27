@@ -80,17 +80,16 @@ async def test_second_agent_cannot_acquire_active_lock(memory: Neo4jMemory, lock
 
 @pytest.mark.asyncio
 async def test_concurrent_acquire_only_one_winner(memory: Neo4jMemory, locking: Neo4jLocking):
-    """Two real concurrent acquire_lock calls on the same node - Neo4j's own per-node
+    """Really concurrent acquire_lock calls on the same node - Neo4j's own per-node
     write serialization must ensure exactly one of them wins, never both."""
     await memory.create_entities([Entity(name="HotNode", type="thing", observations=[])])
 
-    results = await asyncio.gather(
-        locking.acquire_lock(["HotNode"], "agent-a", ttl_seconds=30),
-        locking.acquire_lock(["HotNode"], "agent-b", ttl_seconds=30),
-    )
-    acquired_flags = [r[0]["acquired"] for r in results]
-    assert acquired_flags.count(True) == 1
-    assert acquired_flags.count(False) == 1
+    for round_ in range(20):
+        agents = [f"agent-{round_}-{i}" for i in range(6)]
+        results = await asyncio.gather(*(locking.acquire_lock(["HotNode"], a, ttl_seconds=30) for a in agents))
+        winners = [a for a, r in zip(agents, results) if r[0]["acquired"]]
+        assert len(winners) == 1
+        await locking.release_lock(["HotNode"], winners[0])
 
 
 @pytest.mark.asyncio

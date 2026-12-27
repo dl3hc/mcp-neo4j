@@ -54,6 +54,10 @@ class Neo4jLocking:
         query = """
         UNWIND $names AS name
         MATCH (e:Memory {name: name})
+        // Neo4j reads without locking: without this write first, concurrent callers all see
+        // the node as free. The write takes the node's lock before the check below.
+        SET e._lock_probe = true
+        REMOVE e._lock_probe
         WITH e,
              (e._lock_owner IS NULL
               OR e._lock_expires_at < timestamp()
@@ -72,7 +76,7 @@ class Neo4jLocking:
         result = await self.driver.execute_query(
             query,
             {
-                "names": entity_names,
+                "names": sorted(entity_names),  # same order for every caller avoids deadlocks
                 "agent_id": agent_id,
                 "ttl_ms": ttl_ms,
                 "reason": reason,

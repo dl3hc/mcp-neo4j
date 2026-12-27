@@ -1,6 +1,7 @@
 import asyncio
 import os
 import subprocess
+import sys
 from typing import Any
 
 import pytest
@@ -10,26 +11,83 @@ from testcontainers.neo4j import Neo4jContainer
 
 from mcp_neo4j_memory.server import Neo4jMemory, create_mcp_server
 
-neo4j = (
-    Neo4jContainer("neo4j:latest")
-    .with_env("NEO4J_apoc_export_file_enabled", "true")
-    .with_env("NEO4J_apoc_import_file_enabled", "true")
-    .with_env("NEO4J_apoc_import_file_use__neo4j__config", "true")
-    .with_env("NEO4J_PLUGINS", '["apoc"]')
-)
+# Not "uv run": on Windows terminate() would only stop the uv wrapper and leave the server
+# holding its port for the next test.
+SERVER_COMMAND = (sys.executable, "-c", "from mcp_neo4j_memory import main; main()")
+
+async def _wait_until_serving(process: asyncio.subprocess.Process) -> None:
+    """Return once uvicorn reports that it listens; fail with the log if the server exits first."""
+    log = []
+
+    async def read_log():
+        while line := await process.stderr.readline():
+            log.append(line.decode(errors="replace"))
+            if "Uvicorn running on" in log[-1]:
+                return
+        raise RuntimeError("Server failed to start:\n" + "".join(log))
+
+    try:
+        await asyncio.wait_for(read_log(), timeout=30)
+    except BaseException:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+        raise
+
+
+TEST_URI = os.environ.get("NEO4J_TEST_URI")
+
+
+class ExternalNeo4j:
+    """An already running, disposable Neo4j (with APOC), for machines without Docker.
+
+    Selected with NEO4J_TEST_URI, plus NEO4J_TEST_USERNAME / NEO4J_TEST_PASSWORD.
+    """
+
+    def __init__(self, uri: str):
+        self.uri = uri
+        self.username = os.environ.get("NEO4J_TEST_USERNAME", "neo4j")
+        self.password = os.environ.get("NEO4J_TEST_PASSWORD", "password")
+
+    def get_connection_url(self) -> str:
+        return self.uri
+
+    def assert_disposable(self) -> None:
+        """The tests delete every :Memory node, so refuse any database that has some."""
+        with GraphDatabase.driver(self.uri, auth=(self.username, self.password)) as driver:
+            count = driver.execute_query("MATCH (n:Memory) RETURN count(n) AS c").records[0]["c"]
+        if count:
+            pytest.exit(f"NEO4J_TEST_URI holds {count} :Memory nodes, refusing to run: the tests would delete them", 1)
+
+
+def _make_container() -> Neo4jContainer:
+    return (
+        Neo4jContainer("neo4j:latest")
+        .with_env("NEO4J_apoc_export_file_enabled", "true")
+        .with_env("NEO4J_apoc_import_file_enabled", "true")
+        .with_env("NEO4J_apoc_import_file_use__neo4j__config", "true")
+        .with_env("NEO4J_PLUGINS", '["apoc"]')
+    )
+
 
 @pytest.fixture(scope="module", autouse=True)
 def setup(request):
-    neo4j.start()
+    if TEST_URI:
+        neo4j = ExternalNeo4j(TEST_URI)
+        neo4j.assert_disposable()
+    else:
+        neo4j = _make_container()
+        neo4j.start()
 
-    def remove_container():
-        neo4j.get_driver().close()
-        neo4j.stop()
+        def remove_container():
+            neo4j.get_driver().close()
+            neo4j.stop()
 
-    request.addfinalizer(remove_container)
+        request.addfinalizer(remove_container)
+
     os.environ["NEO4J_URI"] = neo4j.get_connection_url()
-    os.environ["NEO4J_HOST"] = neo4j.get_container_host_ip()
-    os.environ["NEO4J_PORT"] = neo4j.get_exposed_port(7687)
+    os.environ["NEO4J_USERNAME"] = neo4j.username
+    os.environ["NEO4J_PASSWORD"] = neo4j.password
 
     yield neo4j
 
@@ -60,7 +118,7 @@ async def sse_server(setup: Neo4jContainer):
 
 
     process = await asyncio.create_subprocess_exec(
-        "uv", "run", "mcp-neo4j-memory",
+        *SERVER_COMMAND,
         "--transport", "sse",
         "--server-host", "127.0.0.1",
         "--server-port", "8002",
@@ -73,11 +131,7 @@ async def sse_server(setup: Neo4jContainer):
         cwd=os.getcwd()
     )
 
-    await asyncio.sleep(3)
-
-    if process.returncode is not None:
-        stdout, stderr = await process.communicate()
-        raise RuntimeError(f"Server failed to start. stdout: {stdout.decode()}, stderr: {stderr.decode()}")
+    await _wait_until_serving(process)
 
     yield process
 
@@ -95,9 +149,7 @@ async def http_server(setup: Neo4jContainer):
 
     # Start server process in HTTP mode using the installed binary
     process = await asyncio.create_subprocess_exec(
-        "uv",
-        "run",
-        "mcp-neo4j-memory",
+        *SERVER_COMMAND,
         "--transport",
         "http",
         "--server-host",
@@ -117,15 +169,7 @@ async def http_server(setup: Neo4jContainer):
         cwd=os.getcwd(),
     )
 
-    # Wait for server to start
-    await asyncio.sleep(3)
-
-    # Check if process is still running
-    if process.returncode is not None:
-        stdout, stderr = await process.communicate()
-        raise RuntimeError(
-            f"Server failed to start. stdout: {stdout.decode()}, stderr: {stderr.decode()}"
-        )
+    await _wait_until_serving(process)
 
     yield process
 
@@ -144,9 +188,7 @@ async def http_server_restricted_cors(setup: Neo4jContainer):
 
     # Start server process in HTTP mode with restricted CORS
     process = await asyncio.create_subprocess_exec(
-        "uv",
-        "run",
-        "mcp-neo4j-memory",
+        *SERVER_COMMAND,
         "--transport",
         "http",
         "--server-host",
@@ -168,15 +210,7 @@ async def http_server_restricted_cors(setup: Neo4jContainer):
         cwd=os.getcwd(),
     )
 
-    # Wait for server to start
-    await asyncio.sleep(3)
-
-    # Check if process is still running
-    if process.returncode is not None:
-        stdout, stderr = await process.communicate()
-        raise RuntimeError(
-            f"Restricted CORS server failed to start. stdout: {stdout.decode()}, stderr: {stderr.decode()}"
-        )
+    await _wait_until_serving(process)
 
     yield process
 
@@ -195,9 +229,7 @@ async def http_server_custom_hosts(setup: Neo4jContainer):
 
     # Start server process in HTTP mode with custom allowed hosts
     process = await asyncio.create_subprocess_exec(
-        "uv",
-        "run",
-        "mcp-neo4j-memory",
+        *SERVER_COMMAND,
         "--transport",
         "http",
         "--server-host",
@@ -219,15 +251,7 @@ async def http_server_custom_hosts(setup: Neo4jContainer):
         cwd=os.getcwd(),
     )
 
-    # Wait for server to start
-    await asyncio.sleep(3)
-
-    # Check if process is still running
-    if process.returncode is not None:
-        stdout, stderr = await process.communicate()
-        raise RuntimeError(
-            f"Custom hosts server failed to start. stdout: {stdout.decode()}, stderr: {stderr.decode()}"
-        )
+    await _wait_until_serving(process)
 
     yield process
 

@@ -3,10 +3,19 @@
 ### Fixed
 * Fixed the fuzzy-duplicate warning in `_find_fuzzy_duplicates`: `apoc.text.jaroWinklerDistance` returns a distance (0 = identical) but was compared against the similarity threshold directly; the query now converts it with `1 - distance`.
 * `search_memories` no longer returns every fulltext match with all observations and all edges: it returns only the best `limit` hits (best first), truncates observations to `max_observation_chars` and caps relationships at 50 (matches-to-matches first, edges to non-matches kept).
+* `get_neighbors`: `direction` now applies to every entry of `edge_types` (previously only to one of them), returned relations respect `edge_types`, and nodes without the `:Memory` label are no longer traversed.
+* `find_path`: invalid `edge_types` are rejected instead of silently searching all types, and a path from an entity to itself no longer raises an error.
+* `acquire_lock`: concurrent calls could all acquire the same lock; the node is now write-locked before the ownership check.
 
 ### Changed
+* `find_path`: maximum and default depth raised from 5 to 10; the response echoes `maxDepth`.
+* `get_neighbors`: with `include_observations`, observations are truncated to 300 characters by default (see `max_observation_chars`).
+* Traversal tools return JSON instead of Python `repr` as text content.
 
 ### Added
+* `get_neighbors`: `distance` per node (nearest first), `truncated` flag and `max_observation_chars` parameter.
+* `find_path`: `direction` and `avoid` (entities the path must not pass through, e.g. hubs) parameters.
+* Integration tests can run without Docker against a disposable Neo4j via `NEO4J_TEST_URI`; a database that already contains `:Memory` nodes is refused.
 * `search_memories`: new optional parameters `limit` (1-50, default 8) and `max_observation_chars` (0-10000, default 300, 0 = no truncation). Full, exact observation texts (needed as input to `delete_observations`) remain available via `find_memories_by_name`.
 
 ## v0.4.5
