@@ -106,6 +106,12 @@ The server offers these core tools:
        - `observations` (array of strings): Observations to remove
    - Returns: Success confirmation
 
+#### 🔒 Detecting concurrent changes
+
+Every entity has a `version` that each write to it increments. The read tools return it. Pass it back as `expectedVersion` in `create_entities`, `add_observations` or `delete_observations`, and the write is rejected if the entity has changed since.
+
+This only blocks writes when the server runs with `NEO4J_MEMORY_ENFORCE_LOCKS=true` (or `--enforce-locks`). By default, version mismatches and foreign locks are logged and the write goes through.
+
 #### 🧭 Traversal Tools
 
 Require the [APOC](https://neo4j.com/docs/apoc/current/) plugin.

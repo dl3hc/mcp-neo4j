@@ -6,6 +6,8 @@
 * `get_neighbors`: `direction` now applies to every entry of `edge_types` (previously only to one of them), returned relations respect `edge_types`, and nodes without the `:Memory` label are no longer traversed.
 * `find_path`: invalid `edge_types` are rejected instead of silently searching all types, and a path from an entity to itself no longer raises an error.
 * `acquire_lock`: concurrent calls could all acquire the same lock; the node is now write-locked before the ownership check.
+* All write tools: locks and `expectedVersion` are now checked after taking Neo4j's write lock. Before, concurrent writes with the same `expectedVersion` could all succeed, and a write could slip past a lock acquired at the same moment.
+* `add_observations`, `delete_observations`: with `expectedVersion`, a second item for the same entity in one call was dropped but reported as applied.
 
 ### Changed
 * `find_path`: maximum and default depth raised from 5 to 10; the response echoes `maxDepth`.
@@ -14,6 +16,7 @@
 
 ### Added
 * `get_neighbors`: `distance` per node (nearest first), `truncated` flag and `max_observation_chars` parameter.
+* `read_graph`, `search_memories`, `find_memories_by_name`: `version` per entity, to be passed as `expectedVersion` on a later write. It replaces the always empty `expectedVersion` field in these responses.
 * `find_path`: `direction` and `avoid` (entities the path must not pass through, e.g. hubs) parameters.
 * Integration tests can run without Docker against a disposable Neo4j via `NEO4J_TEST_URI`; a database that already contains `:Memory` nodes is refused.
 * `search_memories`: new optional parameters `limit` (1-50, default 8) and `max_observation_chars` (0-10000, default 300, 0 = no truncation). Full, exact observation texts (needed as input to `delete_observations`) remain available via `find_memories_by_name`.

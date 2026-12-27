@@ -38,7 +38,7 @@ class Entity(BaseModel):
     )
     expectedVersion: Optional[int] = Field(
         default=None,
-        description="Optimistic-concurrency guard: if set, the write is rejected unless the entity's current _version matches. Ignored on read responses."
+        description="Optimistic-concurrency guard: if set, the write is rejected unless the entity's current _version matches. Read operations return the current value as version."
     )
 
 class Relation(BaseModel):
@@ -68,9 +68,19 @@ class Relation(BaseModel):
         pattern=r'^[A-Za-z_][A-Za-z0-9_]*$'
     )
 
+class StoredEntity(BaseModel):
+    """An entity as read from the knowledge graph."""
+    name: str = Field(description="Unique name of the entity")
+    type: str = Field(description="Category or classification of the entity")
+    observations: List[str] = Field(description="Facts stored for this entity")
+    version: int = Field(
+        default=0,
+        description="Current version, incremented by every write to the entity. Pass it as expectedVersion to detect changes made since this read."
+    )
+
 class KnowledgeGraph(BaseModel):
     """Complete knowledge graph containing entities and their relationships."""
-    entities: List[Entity] = Field(
+    entities: List[StoredEntity] = Field(
         description="List of all entities in the knowledge graph",
         default=[]
     )
@@ -214,7 +224,8 @@ class Neo4jMemory:
             RETURN collect(distinct {
                 name: entity.name,
                 type: entity.type,
-                observations: entity.observations
+                observations: entity.observations,
+                version: coalesce(entity._version, 0)
             }) as nodes,
             collect(distinct {
                 source: startNode(r).name,
@@ -233,10 +244,11 @@ class Neo4jMemory:
         rels = record.get('relations', list())
 
         entities = [
-            Entity(
+            StoredEntity(
                 name=node['name'],
                 type=node['type'],
-                observations=node.get('observations', list())
+                observations=node.get('observations') or [],
+                version=node.get('version') or 0,
             )
             for node in nodes if node.get('name')
         ]
@@ -304,6 +316,7 @@ class Neo4jMemory:
             WITH $entity as entity
             MERGE (e:Memory {{ name: entity.name }})
             ON CREATE SET e._version = 0, e._justCreated = true
+            {guards.take_write_lock("e")}
             WITH e, entity, coalesce(e._justCreated, false) AS wasCreated
             REMOVE e._justCreated
             WITH e, entity, wasCreated,
@@ -395,6 +408,7 @@ class Neo4jMemory:
             MATCH (from:Memory),(to:Memory)
             WHERE from.name = relation.source
             AND  to.name = relation.target
+            {guards.take_write_lock("from", "to")}
             WITH from, to, relation,
                  ({guards.lock_guard_clause("from")} AND {guards.lock_guard_clause("to")}) AS unlocked,
                  {guards.dangling_target_clause("to")} AS targetHasContent
@@ -449,13 +463,13 @@ class Neo4jMemory:
     async def add_observations(self, observations: List[ObservationAddition], agent_id: Optional[str] = None) -> tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
         """Add new observations to existing entities."""
         logger.info(f"Adding observations to {len(observations)} entities")
-        gate = guards.enforce_gate(
-            guards.lock_guard_clause("e"),
-            "obs.expectedVersion IS NULL OR coalesce(e._version,0) = obs.expectedVersion",
-        )
+        # Gate on the values computed once below: re-reading e._version here would reject the
+        # second item for the same entity, although it is reported as applied.
+        gate = guards.enforce_gate("unlocked", "versionOk")
         query = f"""
         UNWIND $observations as obs
         MATCH (e:Memory {{ name: obs.entityName }})
+        {guards.take_write_lock("e")}
         WITH e, obs,
              {guards.lock_guard_clause("e")} AS unlocked,
              (obs.expectedVersion IS NULL OR coalesce(e._version,0) = obs.expectedVersion) AS versionOk,
@@ -473,7 +487,7 @@ class Neo4jMemory:
         result = await self.driver.execute_query(
             query,
             {
-                "observations": [obs.model_dump() for obs in observations],
+                "observations": [obs.model_dump() for obs in sorted(observations, key=lambda o: o.entityName)],
                 "agent_id": agent_id,
                 "enforce_locks": self.enforce_locks,
             },
@@ -511,13 +525,14 @@ class Neo4jMemory:
         query = f"""
         UNWIND $entities as name
         MATCH (e:Memory {{ name: name }})
+        {guards.take_write_lock("e")}
         WITH e, name, {guards.lock_guard_clause("e")} AS unlocked
         FOREACH (_ IN CASE WHEN {gate} THEN [1] ELSE [] END | DETACH DELETE e)
         RETURN name, (unlocked OR NOT $enforce_locks) as wouldApply, unlocked
         """
         result = await self.driver.execute_query(
             query,
-            {"entities": entity_names, "agent_id": agent_id, "enforce_locks": self.enforce_locks},
+            {"entities": sorted(entity_names), "agent_id": agent_id, "enforce_locks": self.enforce_locks},
             routing_control=RoutingControl.WRITE,
         )
 
@@ -536,13 +551,11 @@ class Neo4jMemory:
     async def delete_observations(self, deletions: List[ObservationDeletion], agent_id: Optional[str] = None) -> None:
         """Delete specific observations from entities."""
         logger.info(f"Deleting observations from {len(deletions)} entities")
-        gate = guards.enforce_gate(
-            guards.lock_guard_clause("e"),
-            "d.expectedVersion IS NULL OR coalesce(e._version,0) = d.expectedVersion",
-        )
+        gate = guards.enforce_gate("unlocked", "versionOk")
         query = f"""
         UNWIND $deletions as d
         MATCH (e:Memory {{ name: d.entityName }})
+        {guards.take_write_lock("e")}
         WITH e, d,
              {guards.lock_guard_clause("e")} AS unlocked,
              (d.expectedVersion IS NULL OR coalesce(e._version,0) = d.expectedVersion) AS versionOk
@@ -555,7 +568,7 @@ class Neo4jMemory:
         result = await self.driver.execute_query(
             query,
             {
-                "deletions": [deletion.model_dump() for deletion in deletions],
+                "deletions": [deletion.model_dump() for deletion in sorted(deletions, key=lambda d: d.entityName)],
                 "agent_id": agent_id,
                 "enforce_locks": self.enforce_locks,
             },
@@ -585,6 +598,7 @@ class Neo4jMemory:
             MATCH (source:Memory)-[r:`{relation.relationType}`]->(target:Memory)
             WHERE source.name = relation.source
             AND target.name = relation.target
+            {guards.take_write_lock("source", "target")}
             WITH source, target, r,
                  ({guards.lock_guard_clause("source")} AND {guards.lock_guard_clause("target")}) AS unlocked
             FOREACH (_ IN CASE WHEN {gate} THEN [1] ELSE [] END | DELETE r)
@@ -632,7 +646,8 @@ class Neo4jMemory:
             RETURN [hit IN hits | {
                 name: hit.name,
                 type: hit.type,
-                observations: hit.observations
+                observations: hit.observations,
+                version: coalesce(hit._version, 0)
             }] AS nodes,
             reduce(acc = [], hit IN hits | acc + [(hit)-[r]-() | {
                 source: startNode(r).name,
@@ -653,10 +668,11 @@ class Neo4jMemory:
         relations = result.records[0].get('relations', list()) or list()
 
         entities = [
-            Entity(
+            StoredEntity(
                 name=node['name'],
                 type=node['type'],
-                observations=[truncate_observation(observation, max_observation_chars) for observation in node.get('observations', list())]
+                observations=[truncate_observation(o, max_observation_chars) for o in node.get('observations') or []],
+                version=node.get('version') or 0,
             )
             for node in nodes if node.get('name')
         ]
@@ -675,15 +691,17 @@ class Neo4jMemory:
         WHERE e.name IN $names
         RETURN  e.name as name,
                 e.type as type,
-                e.observations as observations
+                e.observations as observations,
+                coalesce(e._version, 0) as version
         """
         result_nodes = await self.driver.execute_query(query, {"names": names}, routing_control=RoutingControl.READ)
-        entities: list[Entity] = list()
+        entities: list[StoredEntity] = list()
         for record in result_nodes.records:
-            entities.append(Entity(
+            entities.append(StoredEntity(
                 name=record['name'],
                 type=record['type'],
-                observations=record.get('observations', list())
+                observations=record.get('observations') or [],
+                version=record.get('version') or 0,
             ))
 
         # Get relations for found entities
