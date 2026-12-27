@@ -112,6 +112,18 @@ Every entity has a `version` that each write to it increments. The read tools re
 
 This only blocks writes when the server runs with `NEO4J_MEMORY_ENFORCE_LOCKS=true` (or `--enforce-locks`). By default, version mismatches and foreign locks are logged and the write goes through.
 
+#### 📦 Changes that belong together
+
+- `apply_changes`
+   - Apply several changes in one transaction, either all or none, e.g. to merge two entities
+   - Input:
+     - `change_id` (string): Unique id you choose. Repeating a call with the same id and content does not apply it twice (remembered for 30 days)
+     - `agent_id` (string): Your identifier
+     - `expected_versions` (object): Entity name -> version. Required for every entity whose observations change or that is deleted
+     - `create_entities`, `add_observations`, `create_relations`, `delete_relations`, `delete_observations`, `delete_entities`: same shapes as in the individual tools
+   - Returns: New version of every written entity
+   - Locks and versions are always enforced, regardless of `NEO4J_MEMORY_ENFORCE_LOCKS`. Nothing is skipped silently: a missing entity, observation or relation, an entity to create that already exists, and an entity to delete with relations not listed in `delete_relations` all reject the whole change. The error lists every reason.
+
 #### 🧭 Traversal Tools
 
 Require the [APOC](https://neo4j.com/docs/apoc/current/) plugin.

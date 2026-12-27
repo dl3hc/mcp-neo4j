@@ -17,6 +17,7 @@ from mcp.types import ToolAnnotations
 
 from . import guards
 from .neo4j_memory import Neo4jMemory, Entity, Relation, ObservationAddition, ObservationDeletion, KnowledgeGraph
+from .changes import Neo4jChanges, register_change_tools
 from .locking import Neo4jLocking
 from .lock_tools import register_lock_tools
 from .traversal import Neo4jTraversal, register_traversal_tools
@@ -467,6 +468,7 @@ def create_mcp_server(memory: Neo4jMemory, namespace: str = "") -> FastMCP:
             logger.error(f"Error finding memories by name: {e}")
             raise ToolError(f"Error finding memories by name: {e}")
 
+    register_change_tools(mcp, Neo4jChanges(memory.driver), namespace_prefix)
     register_lock_tools(mcp, locking, namespace_prefix)
     register_traversal_tools(mcp, traversal, namespace_prefix)
 
