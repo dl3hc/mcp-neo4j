@@ -51,10 +51,11 @@ def best_first(entities: List[List[str]], terms: List[str]) -> List[List[int]]:
     return [sorted(range(len(observations)), key=lambda i: -score(observations[i])) for observations in texts]
 
 
-# Measured with 700 searches: with equal weights, texts that only share common words push the right one out.
+# Measured with 346 questions and 370 names and identifiers: with equal weights, texts that only share common words
+# push the right one out.
 VECTOR_WEIGHT = 2
 WORD_HITS = 10          # what comes later in the search by words is mostly chance
-RANK_OFFSET = 60        # usual value of reciprocal rank fusion
+RANK_OFFSET = 10        # usual is 60, but then a clear first place in one ranking loses to two mediocre ones
 
 T = TypeVar("T")
 

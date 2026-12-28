@@ -25,6 +25,11 @@ class TestFuse:
     def test_late_word_hits_do_not_count(self):
         assert fuse(["a"], ["x", "late"], word_hits=1) == ["a", "x"]
 
+    def test_a_clear_first_place_stays_in_front(self):
+        # Words such as "how" and "the" are in many texts, so mediocre hits often appear in both rankings.
+        by_vector = ["right"] + [f"v{i}" for i in range(2, 30)]
+        assert "right" in fuse(by_vector, ["v16", "v17", "v18", "v19"])[:1]
+
     def test_one_side_may_be_empty(self):
         assert fuse([], ["a", "b"]) == ["a", "b"]
         assert fuse(["a", "b"], []) == ["a", "b"]
