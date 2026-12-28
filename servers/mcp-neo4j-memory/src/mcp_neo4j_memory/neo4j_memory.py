@@ -7,7 +7,8 @@ from pydantic import BaseModel, Field
 
 from . import guards
 from .history import ObservationInfo, OmitsUnset, SupersededObservation, describe, hashed, record_new
-from .search_query import lucene_query, plain_query
+from .search_query import lucene_query, plain_query, search_terms
+from .search_ranking import best_first
 
 # Set up logging
 logger = logging.getLogger('mcp_neo4j_memory')
@@ -77,7 +78,7 @@ class Relation(BaseModel):
 
 class StoredEntity(OmitsUnset):
     """An entity as read from the knowledge graph."""
-    omit_if_none = frozenset({"observationInfo", "superseded"})
+    omit_if_none = frozenset({"observationInfo", "superseded", "omittedObservations"})
 
     name: str = Field(description="Unique name of the entity")
     type: str = Field(description="Category or classification of the entity")
@@ -90,6 +91,8 @@ class StoredEntity(OmitsUnset):
         default=None, description="Date, author and source of the observations for which they are known")
     superseded: Optional[List[SupersededObservation]] = Field(
         default=None, description="Observations that have been replaced, only if asked for")
+    omittedObservations: Optional[int] = Field(
+        default=None, description="How many observations of this entity a search has left out")
 
 class KnowledgeGraph(BaseModel):
     """Complete knowledge graph containing entities and their relationships."""
@@ -151,6 +154,9 @@ class ObservationDeletion(BaseModel):
         default=None,
         description="Optimistic-concurrency guard: if set, the write is rejected unless the entity's current _version matches."
     )
+
+# Observations search_memories returns per hit unless told otherwise.
+DEFAULT_SEARCH_OBSERVATIONS = 3
 
 # Maximum number of relationships search_memories returns, no matter how many touch a hit.
 MAX_SEARCH_RELATIONS = 50
@@ -691,11 +697,14 @@ class Neo4jMemory:
         """Read the entire knowledge graph."""
         return await self.load_graph(include_superseded=include_superseded)
 
-    async def search_memories(self, query: str, limit: int = 8, max_observation_chars: int = 300) -> KnowledgeGraph:
+    async def search_memories(self, query: str, limit: int = 8, max_observation_chars: int = 300,
+                              max_observations: int = DEFAULT_SEARCH_OBSERVATIONS) -> KnowledgeGraph:
         """Search for memories based on a query with Fulltext Search.
 
         Returns only the `limit` best matches (fulltext score descending, ties broken by
-        name - the output order is the ranking), with each observation truncated to
+        name - the output order is the ranking). Of each match, only the `max_observations`
+        observations that fit the query best are returned (best first, 0 = all) and
+        `omittedObservations` counts the others, each truncated to
         `max_observation_chars` characters (0 = no truncation). Relationships touching a
         match are included (at most MAX_SEARCH_RELATIONS, matches-to-matches first), also
         to non-matches so clients can keep exploring. Use find_memories_by_name for the
@@ -739,15 +748,17 @@ class Neo4jMemory:
         nodes = result.records[0].get('nodes', list()) or list()
         relations = result.records[0].get('relations', list()) or list()
 
-        entities = [
-            StoredEntity(
+        nodes = [node for node in nodes if node.get('name')]
+        entities = []
+        for node, order in zip(nodes, best_first([node.get('observations') or [] for node in nodes], search_terms(query))):
+            shown = order[:max_observations] if max_observations > 0 else order
+            entities.append(StoredEntity(
                 name=node['name'],
                 type=node['type'],
-                observations=[truncate_observation(o, max_observation_chars) for o in node.get('observations') or []],
+                observations=[truncate_observation(node['observations'][i], max_observation_chars) for i in shown],
                 version=node.get('version') or 0,
-            )
-            for node in nodes if node.get('name')
-        ]
+                omittedObservations=len(order) - len(shown) or None,
+            ))
 
         hit_names = {entity.name for entity in entities}
         ordered_relations = order_search_relations(relations, hit_names)

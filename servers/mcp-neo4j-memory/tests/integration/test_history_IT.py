@@ -136,7 +136,7 @@ async def test_superseded_text_is_only_visible_on_request(memory, driver):
         assert (await call("search_memories", query="a1"))["entities"] == []
         plain = {"name": "A", "type": "concept", "observations": ["a2", "new"], "version": 2}
         assert plain in (await call("read_graph"))["entities"]
-        assert plain in (await call("search_memories", query="new"))["entities"]
+        assert {**plain, "observations": ["new", "a2"]} in (await call("search_memories", query="new"))["entities"]
         found = (await call("find_memories_by_name", names=["A"]))["entities"][0]
         assert set(found) == {*plain, "observationInfo"}
         assert [i["index"] for i in found["observationInfo"]] == [0, 1]

@@ -16,7 +16,7 @@ from neo4j.exceptions import Neo4jError
 from mcp.types import ToolAnnotations
 
 from . import guards
-from .neo4j_memory import Neo4jMemory, Entity, Relation, ObservationAddition, ObservationDeletion, KnowledgeGraph
+from .neo4j_memory import DEFAULT_SEARCH_OBSERVATIONS, Neo4jMemory, Entity, Relation, ObservationAddition, ObservationDeletion, KnowledgeGraph
 from .changes import Neo4jChanges, register_change_tools
 from .locking import Neo4jLocking
 from .lock_tools import register_lock_tools
@@ -406,6 +406,7 @@ def create_mcp_server(memory: Neo4jMemory, namespace: str = "") -> FastMCP:
         query: str = Field(..., description="Fulltext search query to find entities by name, type, or observations"),
         limit: int = Field(default=8, ge=1, le=50, description="Maximum number of best matches to return (1-50, default 8). Matches are returned best-first."),
         max_observation_chars: int = Field(default=300, ge=0, le=10000, description="Truncate each observation to this many characters (0-10000, default 300, 0 = no truncation). Use find_memories_by_name for the full, exact observation text."),
+        max_observations: int = Field(default=DEFAULT_SEARCH_OBSERVATIONS, ge=0, le=100, description=f"Return only so many observations per match, those that fit the query best (0-100, default {DEFAULT_SEARCH_OBSERVATIONS}, 0 = all)"),
     ) -> ToolResult:
         """Search for entities in the knowledge graph using fulltext search.
 
@@ -413,9 +414,10 @@ def create_mcp_server(memory: Neo4jMemory, namespace: str = "") -> FastMCP:
         Returns matching entities and their related connections. Supports partial matches
         and multiple search terms.
 
-        Returns the best matches first (at most `limit`) with observations truncated to
-        `max_observation_chars`. The full, exact observation text - needed as input to
-        delete_observations - is available via find_memories_by_name.
+        Returns the best matches first (at most `limit`), each with the `max_observations`
+        observations that fit the query best, truncated to `max_observation_chars`.
+        omittedObservations counts the ones left out. If they matter, load the entity with
+        find_memories_by_name; it also has the full, exact text needed for delete_observations.
 
         Returns:
             KnowledgeGraph: Subgraph containing matching entities and their relationships
@@ -429,7 +431,8 @@ def create_mcp_server(memory: Neo4jMemory, namespace: str = "") -> FastMCP:
         """
         logger.info(f"MCP tool: search_memories ('{query}')")
         try:
-            result = await memory.search_memories(query, limit=limit, max_observation_chars=max_observation_chars)
+            result = await memory.search_memories(query, limit=limit, max_observation_chars=max_observation_chars,
+                                                  max_observations=max_observations)
             return ToolResult(content=[TextContent(type="text", text=result.model_dump_json())],
                               structured_content=result)
         except Neo4jError as e:

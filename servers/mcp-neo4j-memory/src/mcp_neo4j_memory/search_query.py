@@ -5,6 +5,9 @@ wildcard and `net.py:42` as a search in a field "net.py", and finds nothing with
 """
 
 import re
+from typing import List
+
+from .search_ranking import words
 
 _SPECIAL = r'+\-!(){}\[\]^"~*?:\\/&|'
 
@@ -27,6 +30,20 @@ _TOKENS = re.compile(rf"""
 def lucene_query(text: str) -> str:
     """Escape the characters that are evidently not meant as search syntax."""
     return _TOKENS.sub(lambda m: m["keep"] or "".join("\\" + c for c in m["escape"]), text)
+
+
+# Not what is searched for: excluded words and phrases, names of fields, operators, how fuzzy or important a word is
+_NOT_SEARCHED = re.compile(r"""
+    (?: (?<!\S) [\-!] | \bNOT\s+ ) (?: "[^"]*" | [^\s"]+ )
+  | (?<![^\s(+]) (?:name|type|observations) :
+  | \b (?:AND|OR|NOT) \b
+  | [~^] [\d.]+
+""", re.VERBOSE)
+
+
+def search_terms(text: str) -> List[str]:
+    """The words of a search, each once, to compare them with single observations."""
+    return list(dict.fromkeys(words(_NOT_SEARCHED.sub(" ", text))))
 
 
 def plain_query(text: str) -> str:

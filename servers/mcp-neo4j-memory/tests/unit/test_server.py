@@ -204,11 +204,11 @@ class TestSearchMemoriesToolParameters:
 
     @pytest.mark.asyncio
     async def test_tool_passes_defaults(self, mock_memory):
-        """Omitted parameters fall back to limit=8 and max_observation_chars=300."""
+        """Omitted parameters fall back to limit=8, max_observation_chars=300 and max_observations=3."""
         server = create_mcp_server(mock_memory)
         tools = await server.get_tools()
         await tools["search_memories"].run({"query": "engineer"})
-        mock_memory.search_memories.assert_awaited_once_with("engineer", limit=8, max_observation_chars=300)
+        mock_memory.search_memories.assert_awaited_once_with("engineer", limit=8, max_observation_chars=300, max_observations=3)
 
     @pytest.mark.asyncio
     async def test_tool_accepts_boundary_values(self, mock_memory):
@@ -217,9 +217,9 @@ class TestSearchMemoriesToolParameters:
         tools = await server.get_tools()
         tool = tools["search_memories"]
         await tool.run({"query": "x", "limit": 1, "max_observation_chars": 0})
-        await tool.run({"query": "x", "limit": 50, "max_observation_chars": 10000})
+        await tool.run({"query": "x", "limit": 50, "max_observation_chars": 10000, "max_observations": 100})
         assert mock_memory.search_memories.await_count == 2
-        mock_memory.search_memories.assert_awaited_with("x", limit=50, max_observation_chars=10000)
+        mock_memory.search_memories.assert_awaited_with("x", limit=50, max_observation_chars=10000, max_observations=100)
 
     @pytest.mark.asyncio
     async def test_tool_rejects_out_of_range_parameters(self, mock_memory):
@@ -232,6 +232,8 @@ class TestSearchMemoriesToolParameters:
             {"query": "x", "limit": 51},
             {"query": "x", "max_observation_chars": -1},
             {"query": "x", "max_observation_chars": 10001},
+            {"query": "x", "max_observations": -1},
+            {"query": "x", "max_observations": 101},
         ):
             with pytest.raises(ValidationError):
                 await tool.run(bad_arguments)

@@ -51,7 +51,8 @@ The server offers these core tools:
      - `query` (string): Search query matching names, types, observations. Lucene syntax works (`jon*`, `"exact phrase"`, `name:Neo4j`, `-word`); paths, questions and other special characters are taken literally
      - `limit` (integer, 1-50, default 8): Maximum number of best matches to return
      - `max_observation_chars` (integer, 0-10000, default 300): Truncate each observation to this length (0 = no truncation); use `find_memories_by_name` for the full, exact observation text
-   - Returns: Matching subgraph, best matches first, observations truncated
+     - `max_observations` (integer, 0-100, default 3): Return only the observations of each match that fit the query best (0 = all)
+   - Returns: Matching subgraph, best matches first, observations truncated. `omittedObservations` tells how many observations of a match were left out
 
 - `find_memories_by_name`
    - Find specific nodes by name
