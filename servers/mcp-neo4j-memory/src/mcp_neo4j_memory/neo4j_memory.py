@@ -449,11 +449,11 @@ class Neo4jMemory:
                  [o IN entity.observations WHERE NOT o IN coalesce(e.observations, [])] AS newObs
             WITH e, entity, wasCreated, unlocked, versionOk, ownerAtCheck, expiresAtCheck, versionAtCheck,
                  gateOk, newObs,
-                 (size(coalesce(e.observations, [])) + size(newObs)) AS projectedObservationCount,
+                 reduce(sum = 0, o IN coalesce(e.observations, []) + newObs | sum + size(o)) AS characters,
                  [l IN labels(e) WHERE {gate} AND l = e.type AND NOT l IN ['Memory', entity.type]] AS oldLabels
             CALL apoc.create.removeLabels(e, oldLabels) YIELD node
             WITH e, entity, wasCreated, unlocked, versionOk, ownerAtCheck, expiresAtCheck, versionAtCheck,
-                 gateOk, newObs, projectedObservationCount
+                 gateOk, newObs, characters
             FOREACH (_ IN CASE WHEN {gate} THEN [1] ELSE [] END |
               SET e.observations = coalesce(e.observations, []) + newObs,
                   e._version = coalesce(e._version, 0) + 1,
@@ -465,7 +465,7 @@ class Neo4jMemory:
             RETURN entity.name AS name,
                    ({gate}) AS wouldApply,
                    wasCreated AS wasCreated,
-                   projectedObservationCount AS observationCount,
+                   characters AS characters,
                    CASE WHEN NOT unlocked THEN ownerAtCheck END AS blockedByOwner,
                    CASE WHEN NOT unlocked THEN expiresAtCheck END AS blockedUntil,
                    CASE WHEN NOT versionOk THEN versionAtCheck END AS currentVersion
@@ -489,9 +489,9 @@ class Neo4jMemory:
                 hint = guards.entity_type_warning(entity.type)
                 if hint:
                     warnings.append({"entity": entity.name, "typeHint": hint})
-                hint = guards.decompose_hint(record.get("observationCount") or len(entity.observations))
+                hint = guards.size_hint(record.get("characters") or 0)
                 if hint:
-                    warnings.append({"entity": entity.name, "decomposeHint": hint})
+                    warnings.append({"entity": entity.name, "sizeHint": hint})
                 if record.get("wasCreated"):
                     dupes = await self._find_fuzzy_duplicates(entity.name)
                     hint = guards.dedup_hint(dupes)
@@ -612,7 +612,7 @@ class Neo4jMemory:
         )
         {record_new("e", gate, "obs.texts", "new", "obs.source")}
         RETURN e.name as name, (unlocked AND versionOk) as wouldApply, new,
-               size(coalesce(e.observations,[])) as observationCount,
+               reduce(sum = 0, o IN coalesce(e.observations,[]) | sum + size(o)) as characters,
                CASE WHEN NOT unlocked THEN e._lock_owner END as blockedByOwner,
                CASE WHEN NOT unlocked THEN e._lock_expires_at END as blockedUntil,
                CASE WHEN NOT versionOk THEN e._version END as currentVersion
@@ -636,9 +636,9 @@ class Neo4jMemory:
             would_apply = record.get("wouldApply")
             if would_apply or not self.enforce_locks:
                 applied.append({"entityName": record.get("name"), "addedObservations": record.get("new")})
-                hint = guards.decompose_hint(record.get("observationCount") or 0)
+                hint = guards.size_hint(record.get("characters") or 0)
                 if hint:
-                    warnings.append({"entity": record.get("name"), "decomposeHint": hint})
+                    warnings.append({"entity": record.get("name"), "sizeHint": hint})
             else:
                 blocked.append({
                     "entityName": record.get("name"),

@@ -1,14 +1,22 @@
 # Roadmap mcp-neo4j-memory (Fork dl3hc)
 
-Stand: 2026-12-28, geprüft gegen Commit `bc5095c`. Umgesetzt auf Branch `feat/observation-history`: Sonderzeichen aus Schritt 1 und Schritt 2. Der Rest ist geplant.
+Stand: 2026-12-28, geprüft gegen Commit `0a58cf3`.
+
+| Schritt | Stand |
+|---|---|
+| 1 Echte Nutzung messen | Sonderzeichen in Suchanfragen ✅, Protokoll offen (Entscheidung von Chris) |
+| 2 Zeit und Herkunft | ✅ |
+| 3 Aufteilen und verdichten | Erweiterungen von `apply_changes` ✅. Automatisches Aufteilen hat Chris verworfen |
+| 4 Hybride Suche | ✅, Alias offen |
+| 5 Verknüpfungen und Widersprüche | ✅, Alias offen |
+| 6 Skalierung | erst bei Bedarf |
 
 **Ziel:** Das Memory bleibt über Jahre verlässlich. Agenten finden, was sie brauchen, und erkennen, was aktuell ist. Die Dream Engine baut auf diesen Grundlagen auf; ihre Roadmap und der Forschungsstand (`research-2026.md`) liegen in `dream_engine/docs/`.
 
 ## Ausgangslage
 
-- **Nodes:** `:Memory` mit `name`, `type`, `observations` (Liste von Texten), `_version` und Sperrfeldern. Datum und Herkunft fehlen.
-- **Suche:** Volltextindex über Name, Typ und Observations. Vergleicht Wörter, nicht Bedeutungen.
-- **Bekannter Fehler:** Suchanfragen mit Zeichen der Suchsyntax brechen ab, z. B. `src/net.py: error`, `timeout (TCP`, `AND`.
+- **Nodes:** `:Memory` mit `name`, `type`, `observations` (Liste von Texten), `_version` und Sperrfeldern. Datum und Herkunft liegen in Begleit-Nodes (Schritt 2).
+- **Suche:** Volltextindex über Name, Typ und Observations, dazu Embeddings für ähnliche Bedeutungen (Schritt 4).
 - **Schreiben:** Einzelwerkzeuge und `apply_changes` (mehrere Änderungen ganz oder gar nicht).
 
 ## Grundsätze

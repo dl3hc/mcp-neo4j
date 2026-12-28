@@ -58,17 +58,13 @@ class TestRelationTypeWarning:
             assert guards.relation_type_warning(relation_type) is not None
 
 
-class TestDecomposeHint:
+class TestSizeHint:
     def test_below_threshold_no_hint(self):
-        assert guards.decompose_hint(guards.DECOMPOSE_OBSERVATION_THRESHOLD - 1) is None
+        assert guards.size_hint(0) is None
+        assert guards.size_hint(guards.LARGE_ENTITY_CHARS - 1) is None
 
     def test_at_threshold_hints(self):
-        hint = guards.decompose_hint(guards.DECOMPOSE_OBSERVATION_THRESHOLD)
-        assert hint is not None
-        assert str(guards.DECOMPOSE_OBSERVATION_THRESHOLD) in hint
-
-    def test_zero_observations_no_hint(self):
-        assert guards.decompose_hint(0) is None
+        assert str(guards.LARGE_ENTITY_CHARS) in guards.size_hint(guards.LARGE_ENTITY_CHARS)
 
 
 class TestDedupHint:

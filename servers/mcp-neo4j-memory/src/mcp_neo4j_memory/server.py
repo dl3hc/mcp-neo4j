@@ -235,9 +235,8 @@ def create_mcp_server(memory: Neo4jMemory, namespace: str = "") -> FastMCP:
 
         Appends new observations to entities that already exist. The entity must be present
         in the graph before adding observations. Each observation should be a distinct fact.
-        If an entity crosses ~5 observations, the response's `warnings` carries a
-        `decomposeHint` nudging you to apply the query-independence test from
-        entity-model.md - it is never a hard block, decomposition needs judgment.
+        If the observations of an entity reach 6000 characters in total, the response's `warnings`
+        carries a `sizeHint` to replace outdated ones and merge repetitions. Nothing is blocked.
 
         Returns:
             list[dict]: Details about the added observations including entity name and new facts
