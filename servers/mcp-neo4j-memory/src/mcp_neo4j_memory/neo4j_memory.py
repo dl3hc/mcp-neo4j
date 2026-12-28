@@ -6,6 +6,7 @@ from neo4j.exceptions import ClientError
 from pydantic import BaseModel, Field
 
 from . import guards
+from .history import ObservationInfo, OmitsUnset, SupersededObservation, describe, hashed, record_new
 from .search_query import lucene_query, plain_query
 
 # Set up logging
@@ -13,7 +14,7 @@ logger = logging.getLogger('mcp_neo4j_memory')
 logger.setLevel(logging.INFO)
 
 # Models for our knowledge graph
-class Entity(BaseModel):
+class Entity(OmitsUnset):
     """Represents a memory entity in the knowledge graph.
 
     Example:
@@ -41,6 +42,10 @@ class Entity(BaseModel):
     expectedVersion: Optional[int] = Field(
         default=None,
         description="Optimistic-concurrency guard: if set, the write is rejected unless the entity's current _version matches. Read operations return the current value as version."
+    )
+    source: Optional[str] = Field(
+        default=None,
+        description="What the observations are based on, e.g. repo and commit, file or session. Stored with every observation that is new."
     )
 
 class Relation(BaseModel):
@@ -70,8 +75,10 @@ class Relation(BaseModel):
         pattern=r'^[A-Za-z_][A-Za-z0-9_]*$'
     )
 
-class StoredEntity(BaseModel):
+class StoredEntity(OmitsUnset):
     """An entity as read from the knowledge graph."""
+    omit_if_none = frozenset({"observationInfo", "superseded"})
+
     name: str = Field(description="Unique name of the entity")
     type: str = Field(description="Category or classification of the entity")
     observations: List[str] = Field(description="Facts stored for this entity")
@@ -79,6 +86,10 @@ class StoredEntity(BaseModel):
         default=0,
         description="Current version, incremented by every write to the entity. Pass it as expectedVersion to detect changes made since this read."
     )
+    observationInfo: Optional[List[ObservationInfo]] = Field(
+        default=None, description="Date, author and source of the observations for which they are known")
+    superseded: Optional[List[SupersededObservation]] = Field(
+        default=None, description="Observations that have been replaced, only if asked for")
 
 class KnowledgeGraph(BaseModel):
     """Complete knowledge graph containing entities and their relationships."""
@@ -91,7 +102,7 @@ class KnowledgeGraph(BaseModel):
         default=[]
     )
 
-class ObservationAddition(BaseModel):
+class ObservationAddition(OmitsUnset):
     """Request to add new observations to an existing entity.
 
     Example:
@@ -112,6 +123,10 @@ class ObservationAddition(BaseModel):
     expectedVersion: Optional[int] = Field(
         default=None,
         description="Optimistic-concurrency guard: if set, the write is rejected unless the entity's current _version matches."
+    )
+    source: Optional[str] = Field(
+        default=None,
+        description="What the observations are based on, e.g. repo and commit, file or session. Stored with every observation that is new."
     )
 
 class ObservationDeletion(BaseModel):
@@ -179,8 +194,10 @@ def order_search_relations(relations: List[Dict[str, Any]], hit_names: Set[str])
 
 
 class Neo4jMemory:
-    def __init__(self, neo4j_driver: AsyncDriver, enforce_locks: bool = False):
+    def __init__(self, neo4j_driver: AsyncDriver, enforce_locks: bool = False, history: bool = True):
         self.driver = neo4j_driver
+        # Whether date and source of observations are kept, see history.py
+        self.history = history
         # Rollout flag (plan E): while False, guard violations are computed and reported
         # but never block the write - flip once lock behavior has been observed across
         # projects without surprises.
@@ -217,12 +234,24 @@ class Neo4jMemory:
                 "CREATE CONSTRAINT memory_change_unique IF NOT EXISTS FOR (c:MemoryChange) REQUIRE c.id IS UNIQUE",
                 routing_control=RoutingControl.WRITE,
             )
+            await self.driver.execute_query(
+                "CREATE CONSTRAINT memory_observation_unique IF NOT EXISTS FOR (c:MemoryObservation) REQUIRE (c.owner, c.textHash) IS UNIQUE",
+                routing_control=RoutingControl.WRITE,
+            )
+            # The index of the constraint does not serve lookups by owner alone.
+            await self.driver.execute_query(
+                "CREATE INDEX memory_observation_owner IF NOT EXISTS FOR (c:MemoryObservation) ON (c.owner)",
+                routing_control=RoutingControl.WRITE,
+            )
             logger.info("Ensured :Memory(name) and :MemoryChange(id) uniqueness constraints and lock-expiry index")
         except Exception as e:
             logger.debug(f"Constraint/index creation: {e}")
 
-    async def load_graph(self, filter_query: str = "*"):
-        """Load the entire knowledge graph from Neo4j."""
+    async def load_graph(self, filter_query: str = "*", include_superseded: bool = False):
+        """Load the entire knowledge graph from Neo4j.
+
+        With include_superseded, the entities also carry observationInfo and superseded.
+        """
         logger.info("Loading knowledge graph from Neo4j")
         query = """
             CALL db.index.fulltext.queryNodes('search', $filter) yield node as entity, score
@@ -249,12 +278,20 @@ class Neo4jMemory:
         nodes = record.get('nodes', list())
         rels = record.get('relations', list())
 
+        companions: Dict[str, List[Dict[str, Any]]] = {}
+        if include_superseded:
+            history = await self.driver.execute_query(
+                "MATCH (c:MemoryObservation) RETURN c.owner AS owner, collect(c {.*}) AS companions",
+                routing_control=RoutingControl.READ)
+            companions = {r["owner"]: r["companions"] for r in history.records}
+
         entities = [
             StoredEntity(
                 name=node['name'],
                 type=node['type'],
                 observations=node.get('observations') or [],
                 version=node.get('version') or 0,
+                **(describe(companions.get(node['name'], []), node.get('observations') or [], True) if include_superseded else {}),
             )
             for node in nodes if node.get('name')
         ]
@@ -325,6 +362,11 @@ class Neo4jMemory:
             {guards.take_write_lock("e")}
             WITH e, entity, coalesce(e._justCreated, false) AS wasCreated
             REMOVE e._justCreated
+            // Left over from an entity of the same name that a server without history has deleted.
+            WITH e, entity, wasCreated
+            OPTIONAL MATCH (left:MemoryObservation {{ owner: e.name }}) WHERE $history AND wasCreated
+            WITH e, entity, wasCreated, collect(left) AS leftovers
+            FOREACH (c IN leftovers | DELETE c)
             WITH e, entity, wasCreated,
                  {guards.lock_guard_clause("e")} AS unlocked,
                  ($expected_version IS NULL OR coalesce(e._version,0) = $expected_version) AS versionOk,
@@ -343,6 +385,7 @@ class Neo4jMemory:
                   e.type = entity.type
             )
             FOREACH (_ IN CASE WHEN {gate} THEN [1] ELSE [] END | SET e:`{entity.type}`)
+            {record_new("e", gate, "$texts", "newObs", "$source")}
             FOREACH (_ IN CASE WHEN NOT ({gate}) AND wasCreated THEN [1] ELSE [] END | DETACH DELETE e)
             RETURN entity.name AS name,
                    ({gate}) AS wouldApply,
@@ -355,7 +398,10 @@ class Neo4jMemory:
             result = await self.driver.execute_query(
                 query,
                 {
-                    "entity": entity.model_dump(exclude={"expectedVersion"}),
+                    "entity": entity.model_dump(exclude={"expectedVersion", "source"}),
+                    "texts": hashed(entity.observations),
+                    "source": entity.source,
+                    "history": self.history,
                     "agent_id": agent_id,
                     "expected_version": entity.expectedVersion,
                     "enforce_locks": self.enforce_locks,
@@ -484,6 +530,7 @@ class Neo4jMemory:
           SET e.observations = coalesce(e.observations,[]) + new,
               e._version = coalesce(e._version,0) + 1
         )
+        {record_new("e", gate, "obs.texts", "new", "obs.source")}
         RETURN e.name as name, (unlocked AND versionOk) as wouldApply, new,
                size(coalesce(e.observations,[])) as observationCount,
                CASE WHEN NOT unlocked THEN e._lock_owner END as blockedByOwner,
@@ -493,8 +540,10 @@ class Neo4jMemory:
         result = await self.driver.execute_query(
             query,
             {
-                "observations": [obs.model_dump() for obs in sorted(observations, key=lambda o: o.entityName)],
+                "observations": [{**obs.model_dump(), "source": obs.source, "texts": hashed(obs.observations)}
+                                 for obs in sorted(observations, key=lambda o: o.entityName)],
                 "agent_id": agent_id,
+                "history": self.history,
                 "enforce_locks": self.enforce_locks,
             },
             routing_control=RoutingControl.WRITE,
@@ -533,12 +582,16 @@ class Neo4jMemory:
         MATCH (e:Memory {{ name: name }})
         {guards.take_write_lock("e")}
         WITH e, name, {guards.lock_guard_clause("e")} AS unlocked
+        OPTIONAL MATCH (c:MemoryObservation {{ owner: name }}) WHERE $history
+        WITH e, name, unlocked, collect(c) AS companions
+        FOREACH (c IN CASE WHEN {gate} THEN companions ELSE [] END | DELETE c)
         FOREACH (_ IN CASE WHEN {gate} THEN [1] ELSE [] END | DETACH DELETE e)
         RETURN name, (unlocked OR NOT $enforce_locks) as wouldApply, unlocked
         """
         result = await self.driver.execute_query(
             query,
-            {"entities": sorted(entity_names), "agent_id": agent_id, "enforce_locks": self.enforce_locks},
+            {"entities": sorted(entity_names), "agent_id": agent_id, "enforce_locks": self.enforce_locks,
+             "history": self.history},
             routing_control=RoutingControl.WRITE,
         )
 
@@ -564,18 +617,26 @@ class Neo4jMemory:
         {guards.take_write_lock("e")}
         WITH e, d,
              {guards.lock_guard_clause("e")} AS unlocked,
-             (d.expectedVersion IS NULL OR coalesce(e._version,0) = d.expectedVersion) AS versionOk
+             (d.expectedVersion IS NULL OR coalesce(e._version,0) = d.expectedVersion) AS versionOk,
+             [t IN d.texts WHERE t.text IN coalesce(e.observations,[]) | t.hash] AS removed
         FOREACH (_ IN CASE WHEN {gate} THEN [1] ELSE [] END |
           SET e.observations = [o in coalesce(e.observations,[]) WHERE NOT o in d.observations],
               e._version = coalesce(e._version,0) + 1
         )
+        WITH e, unlocked, versionOk, removed
+        OPTIONAL MATCH (c:MemoryObservation {{ owner: e.name }})
+        WHERE $history AND {gate} AND c.textHash IN removed
+        WITH e, unlocked, versionOk, collect(c) AS companions
+        FOREACH (c IN companions | DELETE c)
         RETURN e.name as name, (unlocked AND versionOk) as wouldApply, unlocked, versionOk
         """
         result = await self.driver.execute_query(
             query,
             {
-                "deletions": [deletion.model_dump() for deletion in sorted(deletions, key=lambda d: d.entityName)],
+                "deletions": [{**deletion.model_dump(), "texts": hashed(deletion.observations)}
+                              for deletion in sorted(deletions, key=lambda d: d.entityName)],
                 "agent_id": agent_id,
+                "history": self.history,
                 "enforce_locks": self.enforce_locks,
             },
             routing_control=RoutingControl.WRITE,
@@ -626,9 +687,9 @@ class Neo4jMemory:
             raise guards.GuardViolation(applied=[], blocked=blocked)
         logger.info(f"Successfully deleted {len(relations)} relations")
 
-    async def read_graph(self) -> KnowledgeGraph:
+    async def read_graph(self, include_superseded: bool = False) -> KnowledgeGraph:
         """Read the entire knowledge graph."""
-        return await self.load_graph()
+        return await self.load_graph(include_superseded=include_superseded)
 
     async def search_memories(self, query: str, limit: int = 8, max_observation_chars: int = 300) -> KnowledgeGraph:
         """Search for memories based on a query with Fulltext Search.
@@ -694,18 +755,21 @@ class Neo4jMemory:
         logger.debug(f"Search returned {len(entities)} entities and {len(ordered_relations)} relations")
         return KnowledgeGraph(entities=entities, relations=ordered_relations)
 
-    async def find_memories_by_name(self, names: List[str]) -> KnowledgeGraph:
+    async def find_memories_by_name(self, names: List[str], include_superseded: bool = False) -> KnowledgeGraph:
         """Find specific memories by their names. This does not use fulltext search."""
         logger.info(f"Finding {len(names)} memories by name")
         query = """
         MATCH (e:Memory)
         WHERE e.name IN $names
+        OPTIONAL MATCH (c:MemoryObservation { owner: e.name }) WHERE $history
         RETURN  e.name as name,
                 e.type as type,
                 e.observations as observations,
-                coalesce(e._version, 0) as version
+                coalesce(e._version, 0) as version,
+                collect(c {.*}) as companions
         """
-        result_nodes = await self.driver.execute_query(query, {"names": names}, routing_control=RoutingControl.READ)
+        result_nodes = await self.driver.execute_query(
+            query, {"names": names, "history": self.history}, routing_control=RoutingControl.READ)
         entities: list[StoredEntity] = list()
         for record in result_nodes.records:
             entities.append(StoredEntity(
@@ -713,6 +777,7 @@ class Neo4jMemory:
                 type=record['type'],
                 observations=record.get('observations') or [],
                 version=record.get('version') or 0,
+                **describe(record.get('companions') or [], record.get('observations') or [], include_superseded),
             ))
 
         # Get relations for found entities

@@ -35,7 +35,7 @@ async def neo4j_driver():
         pytest.skip(f"Could not connect to Neo4j: {e}")
     yield driver
     async with driver.session() as session:
-        await session.run("MATCH (n:Memory) DETACH DELETE n")
+        await session.run("MATCH (n:Memory|MemoryObservation) DETACH DELETE n")
     await driver.close()
 
 

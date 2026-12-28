@@ -185,8 +185,8 @@ class TestNamespacing:
         assert len(default_tools) == len(namespaced_tools)
 
         # Verify we have the expected number of tools (9 original + 1 change + 3 lock + 3 traversal)
-        assert len(default_tools) == 16
-        assert len(namespaced_tools) == 16
+        assert len(default_tools) == 17
+        assert len(namespaced_tools) == 17
 
 
 class TestSearchMemoriesToolParameters:

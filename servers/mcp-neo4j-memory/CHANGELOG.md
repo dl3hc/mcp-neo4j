@@ -16,6 +16,10 @@
 * Traversal tools return JSON instead of Python `repr` as text content.
 
 ### Added
+* Date, author and source of every new observation, returned by `find_memories_by_name` as `observationInfo`. `create_entities` and `add_observations` accept an optional `source`. Existing observations are of unknown age.
+* `supersede_observations`: replaces observations; the old texts leave searches and reads but stay available with the new parameter `include_superseded` of `find_memories_by_name` and `read_graph`.
+* `apply_changes`: `supersede_observations`, `purge_superseded`, `move_superseded`, `restore_superseded` and `restore_info`. Moved observations keep their date and source.
+* `NEO4J_MEMORY_OBSERVATION_HISTORY=false` switches the three points above off.
 * `apply_changes`: several writes as one transaction, all or nothing. Locks and versions are always enforced, missing entities, observations and relations are errors, and repeating a `change_id` does not apply the change twice.
 * `get_neighbors`: `distance` per node (nearest first), `truncated` flag and `max_observation_chars` parameter.
 * `read_graph`, `search_memories`, `find_memories_by_name`: `version` per entity, to be passed as `expectedVersion` on a later write. It replaces the always empty `expectedVersion` field in these responses.
