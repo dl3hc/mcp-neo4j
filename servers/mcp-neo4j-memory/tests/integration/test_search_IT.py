@@ -48,3 +48,12 @@ async def test_best_match(memory, query, best):
 
 async def test_exclusion_still_works(memory):
     assert (await memory.search_memories("server -hint")).entities == []
+
+
+async def test_only_the_fitting_observations_are_returned(memory):
+    texts = [f"remark {i} about the display" for i in range(20)] + ["the squelch opens too late"]
+    await memory.create_entities([Entity(name="radio", type="concept", observations=texts)])
+    hit = (await memory.search_memories("squelch display")).entities[0]
+    assert (hit.name, hit.observations[0], len(hit.observations), hit.omittedObservations) == ("radio", texts[-1], 3, 18)
+    everything = (await memory.search_memories("squelch", max_observations=0)).entities[0]
+    assert sorted(everything.observations) == sorted(texts) and everything.omittedObservations is None
