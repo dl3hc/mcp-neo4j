@@ -196,3 +196,19 @@ class SemanticIndex:
         for owner, hash_, score in result.records:
             scores.setdefault(owner, {})[hash_] = score
         return scores
+
+    async def current_vectors(self) -> Dict[Tuple[str, str], List[float]]:
+        """The vectors of all current observations, by the name of the entity and the text."""
+        if not self.ready:
+            raise RuntimeError("The embeddings are not available" + (
+                " yet, try again in a moment" if self.installed else ": their packages are not installed, see run.sh"))
+        current = await self.driver.execute_query(
+            "MATCH (m:Memory) RETURN m.name AS name, m.observations AS observations", routing_control=RoutingControl.READ)
+        stored = await self.driver.execute_query(
+            "MATCH (v:MemoryEmbedding { model: $model }) RETURN v.owner AS owner, v.textHash AS hash, v.vector AS vector",
+            {"model": self._embedder.name}, routing_control=RoutingControl.READ)
+        # Vectors of deleted observations stay until the next sync, so start from the current texts.
+        by_hash = {(r["owner"], r["hash"]): r["vector"] for r in stored.records}
+        found = {(r["name"], text): by_hash.get((r["name"], text_hash(text)))
+                 for r in current.records for text in r["observations"] or []}
+        return {key: vector for key, vector in found.items() if vector is not None}

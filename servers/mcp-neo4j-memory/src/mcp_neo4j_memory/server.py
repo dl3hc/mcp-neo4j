@@ -22,6 +22,7 @@ from .neo4j_memory import DEFAULT_SEARCH_OBSERVATIONS, Neo4jMemory, Entity, Rela
 from .changes import Neo4jChanges, register_change_tools
 from .embeddings import SemanticIndex, load_embedder
 from .locking import Neo4jLocking
+from .similar import register_similar_tool
 from .lock_tools import register_lock_tools
 from .traversal import Neo4jTraversal, register_traversal_tools
 from .utils import format_namespace
@@ -510,6 +511,8 @@ def create_mcp_server(memory: Neo4jMemory, namespace: str = "") -> FastMCP:
     register_change_tools(mcp, changes, namespace_prefix)
     register_lock_tools(mcp, locking, namespace_prefix)
     register_traversal_tools(mcp, traversal, namespace_prefix)
+    if isinstance(semantic, SemanticIndex):
+        register_similar_tool(mcp, semantic, namespace_prefix)
 
     return mcp
 

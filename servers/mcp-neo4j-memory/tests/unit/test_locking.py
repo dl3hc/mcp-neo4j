@@ -53,6 +53,10 @@ class TestRelationTypeWarning:
         for relation_type in guards.KNOWN_RELATION_TYPES:
             assert guards.relation_type_warning(relation_type) is None
 
+    def test_types_dropped_from_the_schema_are_flagged(self):
+        for relation_type in ("HAS_FACT", "HAS_PREFERENCE", "HAS_MESSAGE", "MENTIONS"):
+            assert guards.relation_type_warning(relation_type) is not None
+
 
 class TestDecomposeHint:
     def test_below_threshold_no_hint(self):
