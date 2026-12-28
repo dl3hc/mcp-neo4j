@@ -7,6 +7,7 @@
 * `find_path`: invalid `edge_types` are rejected instead of silently searching all types, and a path from an entity to itself no longer raises an error.
 * `acquire_lock`: concurrent calls could all acquire the same lock; the node is now write-locked before the ownership check.
 * All write tools: locks and `expectedVersion` are now checked after taking Neo4j's write lock. Before, concurrent writes with the same `expectedVersion` could all succeed, and a write could slip past a lock acquired at the same moment.
+* `search_memories`: searches that contain paths, questions or unbalanced brackets (`src/net.py: error`, `include/App/x.h`, `LQA?`, `timeout (TCP`) no longer fail or find nothing. Characters that are evidently not search syntax are taken literally, and a search that Lucene rejects is repeated as plain text.
 * `add_observations`, `delete_observations`: with `expectedVersion`, a second item for the same entity in one call was dropped but reported as applied.
 
 ### Changed

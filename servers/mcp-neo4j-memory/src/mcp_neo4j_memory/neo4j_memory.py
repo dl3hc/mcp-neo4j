@@ -2,9 +2,11 @@ import logging
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from neo4j import AsyncDriver, RoutingControl
+from neo4j.exceptions import ClientError
 from pydantic import BaseModel, Field
 
 from . import guards
+from .search_query import lucene_query, plain_query
 
 # Set up logging
 logger = logging.getLogger('mcp_neo4j_memory')
@@ -659,11 +661,16 @@ class Neo4jMemory:
                 relationType: type(r)
             }]) AS relations
         """
-        result = await self.driver.execute_query(
-            query_text,
-            {"query": query, "limit": limit},
-            routing_control=RoutingControl.READ,
-        )
+        async def search(text: str):
+            return await self.driver.execute_query(
+                query_text, {"query": text, "limit": limit}, routing_control=RoutingControl.READ)
+
+        try:
+            result = await search(lucene_query(query))
+        except ClientError as e:
+            # Neo4j reports syntax errors with the same code as other errors, so any of them is tried again.
+            logger.info(f"Searching again as plain text, the query was rejected: {e}")
+            result = await search(plain_query(query))
 
         if not result.records:
             return KnowledgeGraph(entities=[], relations=[])

@@ -1,0 +1,117 @@
+# Roadmap mcp-neo4j-memory (Fork dl3hc)
+
+Stand: 2026-12-28, geprüft gegen Commit `bc5095c`. Umgesetzt auf Branch `feat/observation-history`: Sonderzeichen aus Schritt 1 und Schritt 2. Der Rest ist geplant.
+
+**Ziel:** Das Memory bleibt über Jahre verlässlich. Agenten finden, was sie brauchen, und erkennen, was aktuell ist. Die Dream Engine baut auf diesen Grundlagen auf; ihre Roadmap und der Forschungsstand (`research-2026.md`) liegen in `dream_engine/docs/`.
+
+## Ausgangslage
+
+- **Nodes:** `:Memory` mit `name`, `type`, `observations` (Liste von Texten), `_version` und Sperrfeldern. Datum und Herkunft fehlen.
+- **Suche:** Volltextindex über Name, Typ und Observations. Vergleicht Wörter, nicht Bedeutungen.
+- **Bekannter Fehler:** Suchanfragen mit Zeichen der Suchsyntax brechen ab, z. B. `src/net.py: error`, `timeout (TCP`, `AND`.
+- **Schreiben:** Einzelwerkzeuge und `apply_changes` (mehrere Änderungen ganz oder gar nicht).
+
+## Grundsätze
+
+1. **Verträglich:** Bestehende Aufrufe und Antworten bleiben gültig. Neues kommt als zusätzliches Feld, Parameter oder Werkzeug.
+2. **Rückbaubar:** `observations` am Node bleibt die maßgebliche Liste. Zusatzdaten liegen daneben und lassen sich entfernen, ohne dass aktuelle Texte verloren gehen.
+3. **Ausfallsicher:** Protokoll und Embeddings dürfen Lesen und Schreiben nie verhindern.
+4. **Lokal:** Texte und Suchanfragen verlassen das eigene Netz nicht.
+5. Neue Funktionen sind einzeln abschaltbar und werden zuerst an einer Kopie geprüft.
+
+## Schritt 1: Echte Nutzung messen
+
+**Zurückgestellt (2026-12-28)** bis vor Schritt 4, außer der Reparatur der Sonderzeichen.
+
+- **Protokoll:** eine JSON-Zeile je Aufruf von `search_memories`, `find_memories_by_name`, `get_neighbors` und `find_path`: Zeit, Sitzung, Werkzeug, Eingaben, Namen und Punktzahl der Treffer, Dauer, Fehler. Keine Observation-Texte.
+- **Einstellungen:** `NEO4J_MEMORY_USAGE_LOG=<Datei>`, leer bedeutet aus. Einträge werden nach 90 Tagen gelöscht.
+- **Aufrufe der Dream Engine** werden gekennzeichnet, damit sie die Auswertung nicht verfälschen.
+- **Sonderzeichen:** Scheitert eine Anfrage an der Suchsyntax, wird sie als einfacher Text wiederholt. Gültige Syntax funktioniert weiter. Auch ohne Fehler werden Zeichen falsch gedeutet: `/App/` in Pfaden als regulärer Ausdruck, `LQA?` als Platzhalter, `datei.py:42` als Feldname. Nur `name:`, `type:` und `observations:` sind echte Felder.
+- **Zu klären:** ob FastMCP über HTTP eine stabile Sitzungskennung liefert. Sonst wird nach zeitlichem Abstand gruppiert.
+
+**Fertig, wenn** ein nicht beschreibbares Protokoll keine Suche stört und die drei Beispiele oben Treffer statt Fehler liefern.
+
+## Schritt 2: Zeit und Herkunft
+
+**Datenmodell:** Je Observation ein Begleit-Node `:MemoryObservation` ohne Kanten, gefunden über Node-Name und Hash des Textes. Ohne Kanten und ohne das Label `:Memory` bleibt er für Suche, Traversierung und Karte unsichtbar.
+
+| Feld | Bedeutung |
+|---|---|
+| `owner`, `textHash` | zugehöriger Node und Text |
+| `createdAt` | Zeitpunkt des Schreibens, leer bei Altbestand |
+| `agent`, `source` | wer hat es geschrieben, worauf beruht es (z. B. Repo, Commit, Sitzung) |
+| `supersededAt`, `supersededBy`, `reason` | nur bei Überholtem |
+| `text` | nur bei Überholtem, weil der Text dann nicht mehr in `observations` steht |
+
+**Schreiben:**
+- `create_entities` und `add_observations` legen die Begleitdaten in derselben Transaktion an, mit optionalem `source`.
+- Neues Werkzeug `supersede_observations`: ersetzt alte Texte durch neue. Der alte Text verlässt `observations` und bleibt im Begleit-Node.
+- `apply_changes` kann ersetzen, Observations samt Datum und Quelle verschieben und abgelaufene endgültig löschen. Ein Node mit überholten Texten wird nur gelöscht, wenn der Aufruf sie verschiebt oder ausdrücklich nennt, wie heute bei Kanten.
+- `delete_observations` und `delete_entities` räumen die Begleitdaten mit ab.
+
+**Lesen:**
+- `observations` enthält weiterhin nur aktuelle Texte. Suche und Abruf liefern Überholtes also von selbst nicht mehr.
+- `find_memories_by_name` liefert zusätzlich Datum und Quelle je Observation.
+- Mit `include_superseded` liefern `find_memories_by_name` und `read_graph` auch Überholtes.
+
+**Schnittstelle zur Dream Engine** (Entwurf, gilt für beide Projekte; Änderungen hier zuerst eintragen):
+
+- `supersede_observations(supersessions, agent_id)`, je Eintrag `entityName`, `oldObservations`, `newObservations` (mindestens eine, darf schon vorhanden sein), optional `reason`, `source`, `expectedVersion`.
+- `apply_changes` bekommt vier zusätzliche Listen und eine Zuordnung:
+  - `supersede_observations`: gleiche Form wie oben, ohne `expectedVersion`.
+  - `purge_superseded`: `entityName` und `observations`, löscht überholte Texte endgültig. Bei einem Node, der im selben Aufruf gelöscht wird, nennt es die Texte, die mit ihm verschwinden dürfen.
+  - `restore_superseded`: `entityName` und `superseded`, eine Liste vollständiger Einträge genau so, wie das Lesen sie liefert. Nur um ein Löschen zurückzunehmen.
+  - `move_superseded`: `{gelöschter Node: Node, der seine überholten Texte übernimmt}`. Was `purge_superseded` nennt, wandert nicht mit. Ein Eintrag für einen Node ohne überholte Texte ist erlaubt.
+  - `restore_info`: `entityName` und `observations`, eine Liste aus `text`, `createdAt`, `agent`, `source`. Setzt die Begleitdaten von Texten, die im selben Aufruf am Node hinzukommen, und hat Vorrang vor allem anderen. Sind alle drei Angaben `null`, bleibt das Alter unbekannt. Nur um ein Löschen zurückzunehmen.
+- **Neu angelegte Nodes** dürfen im selben Aufruf auch Ziel von `move_superseded`, `restore_superseded` und `restore_info` sein.
+- **Trifft Überholtes auf denselben Text:** Ist er am Ziel aktuell, bleibt er aktuell und die Markierung entfällt. Ist er dort auch überholt, gilt der Eintrag mit dem jüngeren `supersededAt`. `restore_superseded` lehnt beides ab.
+- **Datum und Quelle wandern von selbst mit:** Verliert ein Node im selben Aufruf einen Text, den ein anderer wortgleich bekommt, behält er seine Begleitdaten. Die Engine muss dafür nichts angeben. Ist das Alter unbekannt, bleibt es das auch am neuen Node. Verlieren mehrere Nodes denselben Text, gilt das älteste bekannte Datum. Hat der Zielnode den Text schon, gelten dessen eigene Daten.
+- **Ersetzen zurücknehmen:** neuen Text löschen, alten wieder hinzufügen. Der Server hebt die Markierung auf, das ursprüngliche Datum bleibt. Das gilt für jedes Hinzufügen eines am selben Node überholten Textes, auch mit `add_observations`.
+- Alle diese Änderungen erhöhen `_version` und brauchen in `apply_changes` die erwartete Version.
+- **Antworten:** `observationInfo` als Liste mit `index`, `createdAt`, `agent`, `source`, nur für bekannte Daten; ohne bekannte Daten fehlt das Feld. `index` zählt ab 0 in `observations`. `superseded` als Liste mit `text`, `createdAt`, `agent`, `source`, `supersededAt`, `supersededBy`, `reason`. Suche und `read_graph` ohne Parameter antworten unverändert.
+  - `find_memories_by_name` liefert `observationInfo` immer, `read_graph` nur mit `include_superseded`. `superseded` gibt es nur mit `include_superseded`, dann auch als leere Liste.
+  - `createdAt` und `supersededAt` sind Text nach ISO 8601 in UTC mit Millisekunden (`2026-12-28T10:15:00.123Z`), Unbekanntes ist `null`. `supersededBy` ist die Liste der neuen Texte im Wortlaut.
+- **`supersede_observations` als Werkzeug** schreibt alles oder nichts. Fehlt ein Node oder ein alter Text, wird nichts geändert. Sperren und `expectedVersion` gelten wie bei den anderen Einzelwerkzeugen nur mit `NEO4J_MEMORY_ENFORCE_LOCKS=true`.
+- **Quelle angeben:** `source` ist ein optionaler Text je Eintrag in `create_entities`, `add_observations` und `supersede_observations`, auch innerhalb von `apply_changes`. `agent` ist die `agent_id` des Aufrufs.
+- **Erkennen, was der Server kann:** Die Engine liest über `tools/list`, ob `apply_changes` die neuen Felder hat.
+- **Abschalten:** Mit `NEO4J_MEMORY_OBSERVATION_HISTORY=false` (Standard: an) verhält sich der Server wie vorher. `supersede_observations`, die neuen Felder von `apply_changes` und `include_superseded` fehlen dann in `tools/list`. Vorhandene Begleitdaten bleiben liegen und werden solange nicht gepflegt.
+
+**Fristablauf:** Der Server löscht nichts von selbst. Die Dream Engine löscht nach 30 Tagen über `apply_changes`.
+
+**Altbestand:** Keine Umstellung nötig. Fehlende Begleitdaten bedeuten „Alter unbekannt“.
+
+**Fertig, wenn** ein älterer Client unverändert arbeitet, gleichzeitige Schreibzugriffe keine Begleitdaten verlieren und ein Ersetzen sich vollständig zurücknehmen lässt.
+
+## Schritt 3: Aufteilen und verdichten unterstützen
+
+Die Arbeit macht die Dream Engine. Der Server braucht dafür nur die Erweiterungen von `apply_changes` aus Schritt 2. Zu prüfen ist ein ganzer Ablauf in **einem** Aufruf: Teil-Nodes anlegen, Texte wortgleich verschieben, `HAS_PART` setzen.
+
+## Schritt 4: Hybride Suche
+
+- **Embeddings** je Observation am Begleit-Node, dazu der Vektorindex von Neo4j. Modell und Version werden mitgespeichert. Bei einem Modellwechsel wird neu berechnet, nie gemischt.
+- **Berechnung** über eine OpenAI-kompatible Schnittstelle im eigenen Netz, nach dem Schreiben und nicht währenddessen. Fehlende werden nachgeholt.
+- **Suche:** Wort- und Vektortreffer nach Rang zusammenführen. Exakte Namen, Pfade und Fehlertexte dürfen nicht schlechter werden.
+- **Ausfall:** Nach kurzer Wartezeit läuft nur die Wortsuche, mit Hinweis in Antwort und Protokoll.
+- **Alias:** Alte Namen zusammengeführter Nodes bleiben am Node. `find_memories_by_name` und die Suche finden ihn darüber.
+- **Modellwahl** durch Messung mit den echten Fragen aus Schritt 1, auf Deutsch und Englisch. Kandidaten stehen in `research-2026.md`.
+
+**Fertig, wenn** die hybride Suche bei den echten Fragen mehr findet als die Wortsuche und bei exakten Begriffen nicht schlechter ist. Sonst bleibt sie aus.
+
+## Schritt 5: Grundlagen für Verknüpfungen und Widersprüche
+
+- **Ähnliches finden:** Lesewerkzeug für ähnliche Observations und Nodes auf Basis der Embeddings.
+- **Kanten mit Herkunft:** `createdBy`, `runId` und `evidence`, damit sich Kanten der Dream Engine erkennen und gesammelt zurücknehmen lassen.
+- **Vokabular** in `guards.py` an `neo4j-schema.md` angleichen.
+
+## Bewusst nicht geplant
+
+- **Wechsel zu Graphiti oder neo4j-agent-memory:** Sperren, `apply_changes` und Schema müssten neu gebaut werden.
+- **Observations als eigene Nodes mit Kanten:** sauberer im Modell, würde aber jede Abfrage und alle Clients ändern.
+- **Protokollierung ganzer Gespräche.**
+
+## Offene Fragen
+
+| Frage | Empfehlung |
+|---|---|
+| Suchanfragen protokollieren (Schritt 1) | vor Schritt 4 entscheiden |
+| Rechner für das Embedding-Modell | erst in Schritt 4 nach Messung entscheiden |
