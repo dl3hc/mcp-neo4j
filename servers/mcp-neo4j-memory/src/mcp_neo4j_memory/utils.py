@@ -3,6 +3,8 @@ import os
 import logging
 from typing import Union
 
+from .embeddings import DEVICES
+
 logger = logging.getLogger("mcp_neo4j_memory")
 logger.setLevel(logging.INFO)
 
@@ -202,5 +204,12 @@ def process_config(args: argparse.Namespace) -> dict[str, Union[str, int, None]]
     # date, source and superseded texts of observations (default on)
     env_value = os.getenv("NEO4J_MEMORY_OBSERVATION_HISTORY") or "true"
     config["observation_history"] = env_value.strip().lower() in ("1", "true", "yes")
+
+    # where the embedding model for the search runs (default cpu)
+    device = (os.getenv("NEO4J_MEMORY_EMBEDDING_DEVICE") or "cpu").strip().lower()
+    if device not in DEVICES:
+        logger.warning(f"Warning: NEO4J_MEMORY_EMBEDDING_DEVICE is '{device}', expected one of {', '.join(DEVICES)}. Using cpu.")
+        device = "cpu"
+    config["embedding_device"] = device
 
     return config

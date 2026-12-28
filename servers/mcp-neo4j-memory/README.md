@@ -48,7 +48,7 @@ The server offers these core tools:
 - `search_memories`
    - Search for memories based on a query; returns the best matches first
    - Input:
-     - `query` (string): Search query matching names, types, observations. Lucene syntax works (`jon*`, `"exact phrase"`, `name:Neo4j`, `-word`); paths, questions and other special characters are taken literally
+     - `query` (string): Keywords or a whole question, in any language. Finds the same words and similar meanings, see [Search by meaning](#-search-by-meaning). Lucene syntax works (`jon*`, `"exact phrase"`, `name:Neo4j`, `-word`); paths, questions and other special characters are taken literally
      - `limit` (integer, 1-50, default 8): Maximum number of best matches to return
      - `max_observation_chars` (integer, 0-10000, default 300): Truncate each observation to this length (0 = no truncation); use `find_memories_by_name` for the full, exact observation text
      - `max_observations` (integer, 0-100, default 3): Return only the observations of each match that fit the query best (0 = all)
@@ -131,6 +131,29 @@ The server records when each observation was written, by whom (`agent_id`) and b
 `superseded` lists the replaced texts with `text`, `createdAt`, `agent`, `source`, `supersededAt`, `supersededBy` and `reason`. The server never deletes them on its own.
 
 Set `NEO4J_MEMORY_OBSERVATION_HISTORY=false` to switch all of this off. Data recorded so far is kept, but not maintained.
+
+#### 🔎 Search by meaning
+
+`search_memories` merges two rankings: the fulltext index (same words) and embeddings of every observation (similar meaning, also across languages). The embedding model ([granite-embedding-311m-multilingual-r2](https://huggingface.co/ibm-granite/granite-embedding-311m-multilingual-r2), Apache 2.0) runs inside the server. It is downloaded once on the first start; texts and searches never leave the machine.
+
+- An entity whose name is exactly the search comes first.
+- A single word is looked up literally; similar meanings are only searched if it is not found.
+- Search syntax (`"exact phrase"`, `-word`, `wor*`, `name:word`, `AND`) is taken literally, without similar meanings.
+- Vectors are computed in the background, about 2 seconds after a write. If the model is not available, searches go by words only, and the response says so in `notice`.
+
+`NEO4J_MEMORY_EMBEDDING_DEVICE` selects where the model runs. Restart the server after changing it; all vectors are then computed again, because the two versions of the model are never mixed.
+
+| Value | Packages | Download | Memory | 1600 observations |
+|---|---|---|---|---|
+| `cpu` (default) | extra `cpu` | 350 MB | main memory | 2 minutes |
+| `gpu` | extra `gpu`, about 2 GB, NVIDIA driver 580 or newer | 1.3 GB | about 2.6 GB of GPU memory, permanently | 10 seconds |
+| `off` | none | - | - | - |
+
+Both find the same. Single searches hardly get faster on the GPU, so it is only worth it if a lot is written. If the model does not run on the GPU, the CPU is used and a warning is logged.
+
+`run.sh` installs the right extra. Without it (`pip install mcp-neo4j-memory`, Docker image), searches go by words only, unless the extra is installed: `pip install "mcp-neo4j-memory[cpu]"`.
+
+Vectors are stored in `:MemoryEmbedding` nodes without relations. Deleting them loses nothing: `MATCH (v:MemoryEmbedding) DELETE v`.
 
 #### 🔒 Detecting concurrent changes
 
@@ -387,6 +410,7 @@ docker run --rm -p 8000:8000 \
 | `NEO4J_MCP_SERVER_ALLOW_ORIGINS`   | _(empty - secure by default)_           | Comma-separated list of allowed CORS origins       |
 | `NEO4J_MCP_SERVER_ALLOWED_HOSTS`   | `localhost,127.0.0.1`                   | Comma-separated list of allowed hosts (DNS rebinding protection) |
 | `NEO4J_MEMORY_OBSERVATION_HISTORY` | `true`                                  | Record date and source of observations and keep replaced texts |
+| `NEO4J_MEMORY_EMBEDDING_DEVICE`    | `cpu`                                   | Where the embedding model for `search_memories` runs: `cpu`, `gpu` or `off` |
 | `NEO4J_NAMESPACE`                  | _(empty - no prefix)_                   | Namespace prefix for tool names (e.g., `myapp-read_graph`) |
 
 ### 🌐 SSE Transport for Legacy Web Access

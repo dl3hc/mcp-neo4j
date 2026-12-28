@@ -88,14 +88,13 @@ Die Arbeit macht die Dream Engine. Der Server braucht dafür nur die Erweiterung
 
 ## Schritt 4: Hybride Suche
 
-- **Embeddings** je Observation am Begleit-Node, dazu der Vektorindex von Neo4j. Modell und Version werden mitgespeichert. Bei einem Modellwechsel wird neu berechnet, nie gemischt.
-- **Berechnung** über eine OpenAI-kompatible Schnittstelle im eigenen Netz, nach dem Schreiben und nicht währenddessen. Fehlende werden nachgeholt.
-- **Suche:** Wort- und Vektortreffer nach Rang zusammenführen. Exakte Namen, Pfade und Fehlertexte dürfen nicht schlechter werden.
-- **Ausfall:** Nach kurzer Wartezeit läuft nur die Wortsuche, mit Hinweis in Antwort und Protokoll.
-- **Alias:** Alte Namen zusammengeführter Nodes bleiben am Node. `find_memories_by_name` und die Suche finden ihn darüber.
-- **Modellwahl** durch Messung mit den echten Fragen aus Schritt 1, auf Deutsch und Englisch. Kandidaten stehen in `research-2026.md`.
+**Umgesetzt (2026-12-28), außer Alias.** Beschreibung in der README unter „Search by meaning“, Messung in `dream_engine/docs/roadmap.md`.
 
-**Fertig, wenn** die hybride Suche bei den echten Fragen mehr findet als die Wortsuche und bei exakten Begriffen nicht schlechter ist. Sonst bleibt sie aus.
+- **Modell:** Granite 311M multilingual, Apache 2.0. BGE-M3 und Qwen3 0.6B fanden nicht mehr, sind aber größer.
+- **Abweichung vom Plan, im Server statt über eine Schnittstelle:** Kein weiterer Dienst, der ausfallen kann, und `git pull` mit Neustart genügt. CPU oder GPU über `NEO4J_MEMORY_EMBEDDING_DEVICE`.
+- **Abweichung vom Plan, eigene Nodes `:MemoryEmbedding` und kein Vektorindex:** Begleit-Nodes gibt es nicht für jeden Text. Alle Vektoren zu vergleichen ist genau und dauert bei 1.600 Texten rund 0,1 s. Ab einigen zehntausend Texten neu prüfen.
+- **Exakte Angaben:** Ein Name steht immer zuerst, ein einzelnes Wort wird nur nachgeschlagen, Suchsyntax gilt wörtlich.
+- **Offen, Alias:** Alte Namen zusammengeführter Nodes bleiben am Node. `find_memories_by_name` und die Suche finden ihn darüber.
 
 ## Schritt 5: Grundlagen für Verknüpfungen und Widersprüche
 
@@ -114,4 +113,3 @@ Die Arbeit macht die Dream Engine. Der Server braucht dafür nur die Erweiterung
 | Frage | Empfehlung |
 |---|---|
 | Suchanfragen protokollieren (Schritt 1) | vor Schritt 4 entscheiden |
-| Rechner für das Embedding-Modell | erst in Schritt 4 nach Messung entscheiden |

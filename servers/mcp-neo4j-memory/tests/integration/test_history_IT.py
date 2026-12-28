@@ -147,7 +147,7 @@ async def test_superseded_text_is_only_visible_on_request(memory, driver):
         assert graph["A"] == found and graph["B"]["superseded"] == []
         # neither the map nor the traversal knows the companion nodes
         graph_map = (await client.call_tool("get_map", {})).structured_content["result"]
-        assert [n["name"] for n in graph_map["nodes"]] == ["A", "B"]
+        assert sorted(n["name"] for n in graph_map["nodes"]) == ["A", "B"]
 
 
 async def test_supersede_is_all_or_nothing(memory, driver):
