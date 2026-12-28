@@ -16,7 +16,18 @@ The MCP server leverages Neo4j's graph database capabilities to create an interc
 
 * `Memory` - A node representing an entity with a name, type, and observations.
 * `Relationship` - A relationship between two entities with a type.
-* `MemoryObservation` - Date, author and source of one observation, and the text of observations that have been replaced. These nodes have no relationships and are not part of searches or traversals.
+
+The server also keeps internal nodes. They have no relationships on purpose and never appear in the results of searches or traversals, you only see them when you look into the database directly:
+
+* `MemoryObservation` - Date, author and source of one observation, and the text of observations that have been replaced. It shows how old a fact is, where it comes from and what was true before. Deleting these nodes loses that history, but no current observation.
+* `MemoryChange` - Receipt of one `apply_changes` call. If a client repeats a call after a lost connection, the server recognizes its `change_id` and does not apply it twice. Receipts older than 30 days are deleted by the next `apply_changes`.
+* `MemoryEmbedding` - Vector of one observation for the search by meaning, see `search_memories`. The server recomputes missing ones.
+
+To see only the knowledge itself, for example in Neo4j Browser:
+
+```cypher
+MATCH (n:Memory) OPTIONAL MATCH (n)-[r]->(m:Memory) RETURN n, r, m
+```
 
 ### 🔍 Usage Example
 
