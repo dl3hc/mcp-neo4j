@@ -4,7 +4,7 @@ Stand: 2026-12-28, geprüft gegen Commit `0a58cf3`.
 
 | Schritt | Stand |
 |---|---|
-| 1 Echte Nutzung messen | ✅, Kennzeichnung in der Dream Engine offen |
+| 1 Echte Nutzung messen | ✅ |
 | 2 Zeit und Herkunft | ✅ |
 | 3 Aufteilen und verdichten | Erweiterungen von `apply_changes` ✅. Automatisches Aufteilen hat Chris verworfen |
 | 4 Hybride Suche | ✅, Alias offen |
@@ -36,7 +36,7 @@ Stand: 2026-12-28, geprüft gegen Commit `0a58cf3`.
 - ✅ **Sonderzeichen:** Scheitert eine Anfrage an der Suchsyntax, wird sie als einfacher Text wiederholt.
 - **Geklärt, Sitzung:** Es gibt keine stabile Kennung. Mit `stateless_http=True` vergibt der Server keine `mcp-session-id` und vergisst nach dem `initialize`, wer sich vorgestellt hat. Die Auswertung gruppiert je Client nach zeitlichem Abstand (10 Minuten, einstellbar). Im Protokoll steht keine Gruppe, damit sich der Abstand nachträglich ändern lässt.
 - **Abweichung vom Plan, `find_similar` ist dabei:** Auch damit finden Agenten Nodes. Außerdem ist seine Dauer einer der beiden Auslöser für Schritt 6. In die Trefferquote geht es nicht ein.
-- **Offen, Aufrufe der Dream Engine:** Der Server protokolliert den `User-Agent`. Die Engine setzt keinen eigenen und erscheint als `python-httpx/…`, wie jedes andere Python-Programm. Nötig ist dort eine Zeile in `HttpMcpClient._post`: `"User-Agent": "dream-engine/1.0"`. Von den protokollierten Werkzeugen nutzt sie bisher nur `find_similar`, die Trefferquote verfälscht sie also nicht.
+- ✅ **Aufrufe der Dream Engine:** Der Server protokolliert den `User-Agent`. Die Engine meldet sich seit dl3hc/dream_engine PR #15 als `dream-engine/1.0`, ältere Einträge stehen unter `python-httpx`. Von den protokollierten Werkzeugen nutzt sie nur `find_similar`, die Trefferquote verfälscht sie also nicht.
 - **Grenze:** Aufrufe mit falschem Eingabetyp lehnt die MCP-Bibliothek ab, bevor der Server sie sieht. Sie fehlen im Protokoll.
 
 ## Schritt 2: Zeit und Herkunft
@@ -137,6 +137,4 @@ Zu prüfen sind dann:
 
 ## Offene Fragen
 
-| Frage | Empfehlung |
-|---|---|
-| Eigener `User-Agent` für die Dream Engine (Schritt 1) | ja, eine Zeile in der Engine |
+Derzeit keine.
