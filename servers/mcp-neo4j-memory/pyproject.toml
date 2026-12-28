@@ -5,10 +5,25 @@ description = "MCP Neo4j Knowledge Graph Memory Server"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
-    "fastmcp>=2.0.0,<3",
+    "fastmcp>=2.9.0,<3",
     "neo4j>=5.26.0",
     "pydantic>=2.10.1",
     "starlette>=0.28.0",
+]
+
+# Embeddings for search_memories. run.sh picks the extra that fits NEO4J_MEMORY_EMBEDDING_DEVICE.
+[project.optional-dependencies]
+cpu = [
+    "huggingface-hub>=0.25",
+    "numpy>=1.26",
+    "onnxruntime>=1.20",
+    "tokenizers>=0.20,<1",
+]
+gpu = [
+    "huggingface-hub>=0.25",
+    "numpy>=1.26",
+    "onnxruntime-gpu[cuda,cudnn]>=1.20; sys_platform != 'darwin'",
+    "tokenizers>=0.20,<1",
 ]
 
 [build-system]
@@ -16,6 +31,8 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.uv]
+# Both install the same Python module.
+conflicts = [[{ extra = "cpu" }, { extra = "gpu" }]]
 dev-dependencies = [
     "pyright>=1.1.389",
     "pytest>=8.3.5",

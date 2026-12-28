@@ -35,6 +35,9 @@ async def _wait_until_serving(process: asyncio.subprocess.Process) -> None:
         raise
 
 
+# The servers started by the tests must not download a model.
+os.environ["NEO4J_MEMORY_EMBEDDING_DEVICE"] = "off"
+
 TEST_URI = os.environ.get("NEO4J_TEST_URI")
 
 

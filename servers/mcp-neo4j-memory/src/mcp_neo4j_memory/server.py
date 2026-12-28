@@ -1,14 +1,16 @@
+import asyncio
 import json
 import logging
 from typing import Literal, Optional
 
 from neo4j import AsyncGraphDatabase
 from pydantic import Field
-from starlette.middleware import Middleware
+from starlette.middleware import Middleware as HttpMiddleware
 from starlette.middleware.cors import CORSMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from fastmcp.server import FastMCP
+from fastmcp.server.middleware import Middleware
 from fastmcp.exceptions import ToolError
 from fastmcp.tools.tool import ToolResult
 from mcp.types import TextContent
@@ -18,6 +20,7 @@ from mcp.types import ToolAnnotations
 from . import guards
 from .neo4j_memory import DEFAULT_SEARCH_OBSERVATIONS, Neo4jMemory, Entity, Relation, ObservationAddition, ObservationDeletion, KnowledgeGraph
 from .changes import Neo4jChanges, register_change_tools
+from .embeddings import SemanticIndex, load_embedder
 from .locking import Neo4jLocking
 from .lock_tools import register_lock_tools
 from .traversal import Neo4jTraversal, register_traversal_tools
@@ -34,6 +37,21 @@ def _guard_error(e: guards.GuardViolation) -> ToolError:
     )
 
 
+class NoticeWrites(Middleware):
+    """Tells the index of the embeddings after every write that there may be new texts."""
+    WRITES = ("create_", "add_", "delete_", "supersede_", "apply_")
+
+    def __init__(self, semantic: SemanticIndex):
+        self.semantic = semantic
+
+    async def on_call_tool(self, context, call_next):
+        try:
+            return await call_next(context)
+        finally:
+            if any(part in context.message.name for part in self.WRITES):
+                self.semantic.changed()
+
+
 def create_mcp_server(memory: Neo4jMemory, namespace: str = "") -> FastMCP:
     """Create an MCP server instance for memory management."""
 
@@ -44,6 +62,9 @@ def create_mcp_server(memory: Neo4jMemory, namespace: str = "") -> FastMCP:
     history = getattr(memory, "history", True)
     # Without history, the tools look exactly as they did before it existed.
     without_history = None if history else ["include_superseded"]
+    semantic = getattr(memory, "semantic", None)
+    if isinstance(semantic, SemanticIndex):
+        mcp.add_middleware(NoticeWrites(semantic))
 
     @mcp.tool(
         name=namespace_prefix + "read_graph",
@@ -403,16 +424,17 @@ def create_mcp_server(memory: Neo4jMemory, namespace: str = "") -> FastMCP:
                                           idempotentHint=True,
                                           openWorldHint=True))
     async def search_memories(
-        query: str = Field(..., description="Fulltext search query to find entities by name, type, or observations"),
+        query: str = Field(..., description="What to look for: keywords or a whole question, in any language"),
         limit: int = Field(default=8, ge=1, le=50, description="Maximum number of best matches to return (1-50, default 8). Matches are returned best-first."),
         max_observation_chars: int = Field(default=300, ge=0, le=10000, description="Truncate each observation to this many characters (0-10000, default 300, 0 = no truncation). Use find_memories_by_name for the full, exact observation text."),
         max_observations: int = Field(default=DEFAULT_SEARCH_OBSERVATIONS, ge=0, le=100, description=f"Return only so many observations per match, those that fit the query best (0-100, default {DEFAULT_SEARCH_OBSERVATIONS}, 0 = all)"),
     ) -> ToolResult:
-        """Search for entities in the knowledge graph using fulltext search.
+        """Search for entities in the knowledge graph by words and by meaning.
 
-        Searches across entity names, types, and observations using Neo4j's fulltext index.
-        Returns matching entities and their related connections. Supports partial matches
-        and multiple search terms.
+        Searches across entity names, types, and observations. Describe what you are looking for with
+        specific keywords or a question; it need not use the words of the stored text. A single word, and
+        search syntax ("exact phrase", -word, wor*, name:word), is only looked up literally. The best matches
+        are returned even if none of them fits well, so check whether they answer the question.
 
         Returns the best matches first (at most `limit`), each with the `max_observations`
         observations that fit the query best, truncated to `max_observation_chars`.
@@ -427,7 +449,7 @@ def create_mcp_server(memory: Neo4jMemory, namespace: str = "") -> FastMCP:
             "query": "engineer software"
         }
 
-        This searches for entities containing "engineer" or "software" in their name, type, or observations.
+        This finds entities about software engineers, also if they are described in other words.
         """
         logger.info(f"MCP tool: search_memories ('{query}')")
         try:
@@ -506,6 +528,7 @@ async def main(
     allowed_hosts: list[str] = [],
     enforce_locks: bool = False,
     observation_history: bool = True,
+    embedding_device: str = "off",
 ) -> None:
     logger.info(f"Starting Neo4j MCP Memory Server")
     logger.info(f"Connecting to Neo4j with DB URL: {neo4j_uri}")
@@ -530,6 +553,9 @@ async def main(
 
     # Initialize memory
     memory = Neo4jMemory(neo4j_driver, enforce_locks=enforce_locks, history=observation_history)
+    logger.info(f"Embeddings: {embedding_device}")
+    if embedding_device != "off":
+        memory.semantic = SemanticIndex(neo4j_driver, lambda: load_embedder(embedding_device))
     logger.info("Neo4jMemory initialized")
 
     # Create fulltext index + the :Memory(name) uniqueness constraint and lock-expiry index
@@ -538,19 +564,22 @@ async def main(
 
     # Configure security middleware
     custom_middleware = [
-        Middleware(
+        HttpMiddleware(
             CORSMiddleware,
             allow_origins=allow_origins,
             allow_methods=["GET", "POST"],
             allow_headers=["*"],
         ),
-        Middleware(TrustedHostMiddleware,
+        HttpMiddleware(TrustedHostMiddleware,
                    allowed_hosts=allowed_hosts)
     ]
 
     # Create MCP server
     mcp = create_mcp_server(memory, namespace)
     logger.info("MCP server created")
+
+    # Loads the model and computes missing vectors while the server already answers
+    background = asyncio.create_task(memory.semantic.run()) if memory.semantic else None
 
     # Run the server with the specified transport
     logger.info(f"Starting server with transport: {transport}")

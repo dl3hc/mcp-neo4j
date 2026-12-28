@@ -6,9 +6,10 @@ from neo4j.exceptions import ClientError
 from pydantic import BaseModel, Field
 
 from . import guards
-from .history import ObservationInfo, OmitsUnset, SupersededObservation, describe, hashed, record_new
-from .search_query import lucene_query, plain_query, search_terms
-from .search_ranking import best_first
+from .history import ObservationInfo, OmitsUnset, SupersededObservation, describe, hashed, record_new, text_hash
+from .embeddings import SemanticIndex
+from .search_query import lucene_query, plain_query, search_terms, uses_syntax
+from .search_ranking import WORD_HITS, best_first, fuse, words
 
 # Set up logging
 logger = logging.getLogger('mcp_neo4j_memory')
@@ -94,8 +95,10 @@ class StoredEntity(OmitsUnset):
     omittedObservations: Optional[int] = Field(
         default=None, description="How many observations of this entity a search has left out")
 
-class KnowledgeGraph(BaseModel):
+class KnowledgeGraph(OmitsUnset):
     """Complete knowledge graph containing entities and their relationships."""
+    omit_if_none = frozenset({"notice"})
+
     entities: List[StoredEntity] = Field(
         description="List of all entities in the knowledge graph",
         default=[]
@@ -104,6 +107,7 @@ class KnowledgeGraph(BaseModel):
         description="List of all relationships between entities",
         default=[]
     )
+    notice: Optional[str] = Field(default=None, description="What the reader should know about this result")
 
 class ObservationAddition(OmitsUnset):
     """Request to add new observations to an existing entity.
@@ -199,9 +203,44 @@ def order_search_relations(relations: List[Dict[str, Any]], hit_names: Set[str])
     return (internal + external)[:MAX_SEARCH_RELATIONS]
 
 
+WORDS_ONLY = "Searched by words only, similar meanings are not available at the moment. If something is missing, try other words."
+
+# $limit is passed as a query parameter, never string-concatenated.
+HITS_BY_WORDS = """
+            CALL db.index.fulltext.queryNodes('search', $query) yield node as entity, score
+            WITH entity, score
+            ORDER BY score DESC, entity.name ASC
+            LIMIT $limit
+"""
+HITS_BY_NAME = """
+            UNWIND range(0, size($names) - 1) AS position
+            MATCH (entity:Memory { name: $names[position] })
+            WITH entity, position
+            ORDER BY position
+"""
+RETURN_HITS = """
+            WITH collect(entity) AS hits
+            // No UNWIND over the relations: hits without any relation would vanish with it.
+            RETURN [hit IN hits | {
+                name: hit.name,
+                type: hit.type,
+                observations: hit.observations,
+                version: coalesce(hit._version, 0)
+            }] AS nodes,
+            reduce(acc = [], hit IN hits | acc + [(hit)-[r]-() | {
+                source: startNode(r).name,
+                target: endNode(r).name,
+                relationType: type(r)
+            }]) AS relations
+"""
+
+
 class Neo4jMemory:
-    def __init__(self, neo4j_driver: AsyncDriver, enforce_locks: bool = False, history: bool = True):
+    def __init__(self, neo4j_driver: AsyncDriver, enforce_locks: bool = False, history: bool = True,
+                 semantic: Optional[SemanticIndex] = None):
         self.driver = neo4j_driver
+        # Finds similar meanings, None: searches go by words only
+        self.semantic = semantic
         # Whether date and source of observations are kept, see history.py
         self.history = history
         # Rollout flag (plan E): while False, guard violations are computed and reported
@@ -699,10 +738,10 @@ class Neo4jMemory:
 
     async def search_memories(self, query: str, limit: int = 8, max_observation_chars: int = 300,
                               max_observations: int = DEFAULT_SEARCH_OBSERVATIONS) -> KnowledgeGraph:
-        """Search for memories based on a query with Fulltext Search.
+        """Search for memories by words and, if embeddings are available, by meaning.
 
-        Returns only the `limit` best matches (fulltext score descending, ties broken by
-        name - the output order is the ranking). Of each match, only the `max_observations`
+        Returns only the `limit` best matches (the output order is the ranking: by words
+        the fulltext score, ties broken by name, otherwise both rankings merged, see fuse). Of each match, only the `max_observations`
         observations that fit the query best are returned (best first, 0 = all) and
         `omittedObservations` counts the others, each truncated to
         `max_observation_chars` characters (0 = no truncation). Relationships touching a
@@ -711,39 +750,31 @@ class Neo4jMemory:
         full, exact observation texts (needed as input to delete_observations).
         """
         logger.info(f"Searching for memories with query: '{query}' (limit={limit}, max_observation_chars={max_observation_chars})")
-        # $limit is passed as a query parameter, never string-concatenated.
-        query_text = """
-            CALL db.index.fulltext.queryNodes('search', $query) yield node as entity, score
-            WITH entity, score
-            ORDER BY score DESC, entity.name ASC
-            LIMIT $limit
-            WITH collect(entity) AS hits
-            // No UNWIND over the relations: hits without any relation would vanish with it.
-            RETURN [hit IN hits | {
-                name: hit.name,
-                type: hit.type,
-                observations: hit.observations,
-                version: coalesce(hit._version, 0)
-            }] AS nodes,
-            reduce(acc = [], hit IN hits | acc + [(hit)-[r]-() | {
-                source: startNode(r).name,
-                target: endNode(r).name,
-                relationType: type(r)
-            }]) AS relations
-        """
-        async def search(text: str):
-            return await self.driver.execute_query(
-                query_text, {"query": text, "limit": limit}, routing_control=RoutingControl.READ)
+        similar = notice = None
+        ranking: Optional[List[str]] = None
+        # A single word is mostly a name or an identifier: it is looked up, similar texts only help if it is not found.
+        # Whoever uses search syntax gets exactly what it says.
+        single = len(query.split()) == 1
+        if self.semantic is not None and self.semantic.installed and not uses_syntax(query):
+            words_hits = await self._names_by_words(query, max(limit, WORD_HITS))
+            if not (single and words_hits):
+                similar = await self.semantic.similar(query)
+                if similar is None:
+                    notice = WORDS_ONLY
+                else:
+                    by_vector = sorted(similar, key=lambda name: (-max(similar[name].values()), name))
+                    ranking = fuse(by_vector, words_hits, max(limit, WORD_HITS))
+                    exact = [name for name in words_hits if words(name) == words(query)]
+                    ranking = list(dict.fromkeys(exact + ranking))[:limit]
 
-        try:
-            result = await search(lucene_query(query))
-        except ClientError as e:
-            # Neo4j reports syntax errors with the same code as other errors, so any of them is tried again.
-            logger.info(f"Searching again as plain text, the query was rejected: {e}")
-            result = await search(plain_query(query))
+        if ranking is None:
+            result = await self._fulltext(HITS_BY_WORDS + RETURN_HITS, query, limit)
+        else:
+            result = await self.driver.execute_query(HITS_BY_NAME + RETURN_HITS, {"names": ranking},
+                                                     routing_control=RoutingControl.READ)
 
         if not result.records:
-            return KnowledgeGraph(entities=[], relations=[])
+            return KnowledgeGraph(entities=[], relations=[], notice=notice)
 
         nodes = result.records[0].get('nodes', list()) or list()
         relations = result.records[0].get('relations', list()) or list()
@@ -751,6 +782,11 @@ class Neo4jMemory:
         nodes = [node for node in nodes if node.get('name')]
         entities = []
         for node, order in zip(nodes, best_first([node.get('observations') or [] for node in nodes], search_terms(query))):
+            scores = (similar or {}).get(node['name'])
+            if scores:
+                hashes = [text_hash(text) for text in node['observations']]
+                known = [i for i in range(len(hashes)) if hashes[i] in scores]
+                order = fuse(sorted(known, key=lambda i: -scores[hashes[i]]), order, len(order))
             shown = order[:max_observations] if max_observations > 0 else order
             entities.append(StoredEntity(
                 name=node['name'],
@@ -764,7 +800,24 @@ class Neo4jMemory:
         ordered_relations = order_search_relations(relations, hit_names)
 
         logger.debug(f"Search returned {len(entities)} entities and {len(ordered_relations)} relations")
-        return KnowledgeGraph(entities=entities, relations=ordered_relations)
+        return KnowledgeGraph(entities=entities, relations=ordered_relations, notice=notice)
+
+    async def _fulltext(self, cypher: str, query: str, limit: int):
+        """Run a query on the fulltext index, as plain text if Lucene rejects the syntax."""
+        async def search(text: str):
+            return await self.driver.execute_query(
+                cypher, {"query": text, "limit": limit}, routing_control=RoutingControl.READ)
+
+        try:
+            return await search(lucene_query(query))
+        except ClientError as e:
+            # Neo4j reports syntax errors with the same code as other errors, so any of them is tried again.
+            logger.info(f"Searching again as plain text, the query was rejected: {e}")
+            return await search(plain_query(query))
+
+    async def _names_by_words(self, query: str, limit: int) -> List[str]:
+        result = await self._fulltext(HITS_BY_WORDS + "RETURN entity.name AS name", query, limit)
+        return [record["name"] for record in result.records if record["name"]]
 
     async def find_memories_by_name(self, names: List[str], include_superseded: bool = False) -> KnowledgeGraph:
         """Find specific memories by their names. This does not use fulltext search."""

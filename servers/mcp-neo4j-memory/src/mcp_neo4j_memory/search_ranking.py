@@ -6,7 +6,7 @@ texts that have nothing to do with the search, so they are ranked here once more
 
 import re
 from math import log
-from typing import List
+from typing import Dict, List, Sequence, TypeVar
 
 _WORD = re.compile(r"[^\W_]+")
 
@@ -49,3 +49,20 @@ def best_first(entities: List[List[str]], terms: List[str]) -> List[List[int]]:
         return total / (1 - LENGTH_WEIGHT + LENGTH_WEIGHT * len(text) / average) if total else 0.0
 
     return [sorted(range(len(observations)), key=lambda i: -score(observations[i])) for observations in texts]
+
+
+# Measured with 700 searches: with equal weights, texts that only share common words push the right one out.
+VECTOR_WEIGHT = 2
+WORD_HITS = 10          # what comes later in the search by words is mostly chance
+RANK_OFFSET = 60        # usual value of reciprocal rank fusion
+
+T = TypeVar("T")
+
+
+def fuse(by_vector: Sequence[T], by_words: Sequence[T], word_hits: int = WORD_HITS) -> List[T]:
+    """Merge two rankings by the positions in them. The scores themselves are not comparable."""
+    score: Dict[T, float] = {}
+    for weight, ranking in ((VECTOR_WEIGHT, by_vector), (1, by_words[:word_hits])):
+        for position, item in enumerate(ranking, 1):
+            score[item] = score.get(item, 0) + weight / (RANK_OFFSET + position)
+    return sorted(score, key=lambda item: -score[item])

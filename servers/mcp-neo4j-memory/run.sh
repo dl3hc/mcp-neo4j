@@ -22,4 +22,10 @@ else
   exit 1
 fi
 
-exec uv run mcp-neo4j-memory
+# The packages for the embeddings differ between CPU and GPU, see .env.example.
+device="${NEO4J_MEMORY_EMBEDDING_DEVICE:-cpu}"
+case "${device,,}" in
+  off) exec uv run mcp-neo4j-memory ;;
+  gpu) exec uv run --extra gpu mcp-neo4j-memory ;;
+  *)   exec uv run --extra cpu mcp-neo4j-memory ;;
+esac

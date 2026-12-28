@@ -50,3 +50,18 @@ def plain_query(text: str) -> str:
     """The text without any search syntax, for searches that Lucene rejects."""
     text = re.sub(rf"([{_SPECIAL}])", r"\\\1", text)
     return re.sub(r"\b(AND|OR|NOT)\b", lambda m: m[0].lower(), text)
+
+
+_SYNTAX = re.compile(r"""
+    "[^"]+"                                                         # an exact phrase
+  | (?<!\S) [+\-!] [^\s\-]                                          # +word -word !word
+  | (?<![^\s(+\-!]) (?:name|type|observations) :
+  | \b (?:AND|OR|NOT) \b
+  | \* | \w\?\w | \w [~^] [\d.]*
+  | (?<![^\s:(]) / (?=[^/\s]*[\[\](){}*+?|\\]) [^/\s]+ / (?!\S)
+""", re.VERBOSE)
+
+
+def uses_syntax(text: str) -> bool:
+    """Whether the search says exactly which words it wants. Similar meanings are not asked for then."""
+    return bool(_SYNTAX.search(text))
