@@ -99,9 +99,25 @@ Die Arbeit macht die Dream Engine. Der Server braucht dafür nur die Erweiterung
 ## Schritt 5: Grundlagen für Verknüpfungen und Widersprüche
 
 - ✅ **Ähnliches finden:** `find_similar` liefert ähnliche Nodes oder Observations aus den gespeicherten Embeddings, mit Ähnlichkeit und ob schon eine Kante besteht. Ohne Embeddings fehlt das Werkzeug in `tools/list`, daran erkennt es die Dream Engine. Den Wortvergleich rechnet die Engine selbst dazu, die Mischung findet mehr (Messung in `dream_engine/docs/roadmap.md`).
-- **Kanten mit Herkunft:** `createdBy`, `runId` und `evidence`, damit sich Kanten der Dream Engine erkennen und gesammelt zurücknehmen lassen.
+- **Kanten mit Herkunft** (Voraussetzung für Umbau 5c der Dream Engine): `createdBy`, `runId` und `evidence` (wörtliches Zitat), damit sich Kanten der Dream Engine erkennen und gesammelt zurücknehmen lassen.
+  - Alle drei sind optional. Kein Zeitraum und keine Sicherheit, dafür gibt es keinen Fall.
+  - Nur beim Anlegen: Besteht die Kante schon, bleibt sie unverändert und bekommt keine Herkunft.
+  - Lesewerkzeuge geben die Angaben zurück, wo sie vorhanden sind. Verschiebt `apply_changes` eine Kante, bleiben sie erhalten.
+  - **Fertig, wenn** sich an einer Kopie alle Kanten eines Laufs über ihre `runId` entfernen lassen und jede andere Kante unverändert bleibt.
+- **Typ eines Nodes ändern:** über `apply_changes`, mit Prüfung von Sperre und Version. Das alte Label wird dabei durch das neue ersetzt, `:Memory` bleibt. Heute kann `apply_changes` das nicht, und `create_entities` setzt bei einem vorhandenen Node das neue Label, ohne das alte zu entfernen (im Code gelesen, nicht ausprobiert). Auch das wird behoben. Gebraucht wird es für die einmalige Bereinigung der alten Typen, über die Chris je Eintrag entscheidet.
+- **Hinweis bei unüblichem Node-Typ:** Wie beim Kantenvokabular nur eine Warnung in der Antwort, nie eine Ablehnung, denn das Schema ist bewusst offen. Die üblichen Typen stehen in `neo4j-schema.md`. Auch eine andere Schreibweise (`EVENT` statt `event`) löst den Hinweis aus.
 - ✅ **Vokabular** in `guards.py` an `neo4j-schema.md` angeglichen: `HAS_FACT`, `HAS_PREFERENCE`, `HAS_MESSAGE` und `MENTIONS` lösen jetzt eine Warnung aus.
 - **Alias** (offen aus Schritt 4) kommt erst, wenn die Dream Engine Nodes nach Bedeutung zusammenführt.
+
+## Schritt 6: Skalierung, erst bei Bedarf
+
+**Anlass:** 20.000 Observations oder 2 s je Aufruf von `search_memories` oder `find_similar`. Dann wird gemessen, vorher nichts gebaut. Die Dream Engine nennt beide Werte in ihrem Bericht (dort Phase 6). Heute sind es 1.608 Observations.
+
+Zu prüfen sind dann:
+
+- **Vektorindex** in Neo4j. Heute wird jeder Vektor verglichen. `search_memories` bricht nach 3 s ab und sucht nur noch nach Wörtern, `find_similar` hat keine Zeitgrenze.
+- **Abgleich nur der Änderungen:** Nach Schreibvorgängen liest der Abgleich der Embeddings heute den ganzen Bestand.
+- **Prüfung auf ähnliche Namen** beim Anlegen: vergleicht heute mit allen Nodes.
 
 ## Bewusst nicht geplant
 
