@@ -4,7 +4,7 @@ Stand: 2026-12-28, geprüft gegen Commit `0a58cf3`.
 
 | Schritt | Stand |
 |---|---|
-| 1 Echte Nutzung messen | Sonderzeichen in Suchanfragen ✅, Protokoll offen (Entscheidung von Chris) |
+| 1 Echte Nutzung messen | ✅, Kennzeichnung in der Dream Engine offen |
 | 2 Zeit und Herkunft | ✅ |
 | 3 Aufteilen und verdichten | Erweiterungen von `apply_changes` ✅. Automatisches Aufteilen hat Chris verworfen |
 | 4 Hybride Suche | ✅, Alias offen |
@@ -29,15 +29,15 @@ Stand: 2026-12-28, geprüft gegen Commit `0a58cf3`.
 
 ## Schritt 1: Echte Nutzung messen
 
-**Zurückgestellt (2026-12-28)** bis vor Schritt 4, außer der Reparatur der Sonderzeichen.
+**Umgesetzt (2026-12-28).** Beschreibung in der README unter „Measuring whether agents find what they need“.
 
-- **Protokoll:** eine JSON-Zeile je Aufruf von `search_memories`, `find_memories_by_name`, `get_neighbors` und `find_path`: Zeit, Sitzung, Werkzeug, Eingaben, Namen und Punktzahl der Treffer, Dauer, Fehler. Keine Observation-Texte.
-- **Einstellungen:** `NEO4J_MEMORY_USAGE_LOG=<Datei>`, leer bedeutet aus. Einträge werden nach 90 Tagen gelöscht.
-- **Aufrufe der Dream Engine** werden gekennzeichnet, damit sie die Auswertung nicht verfälschen.
-- **Sonderzeichen:** Scheitert eine Anfrage an der Suchsyntax, wird sie als einfacher Text wiederholt. Gültige Syntax funktioniert weiter. Auch ohne Fehler werden Zeichen falsch gedeutet: `/App/` in Pfaden als regulärer Ausdruck, `LQA?` als Platzhalter, `datei.py:42` als Feldname. Nur `name:`, `type:` und `observations:` sind echte Felder.
-- **Zu klären:** ob FastMCP über HTTP eine stabile Sitzungskennung liefert. Sonst wird nach zeitlichem Abstand gruppiert.
-
-**Fertig, wenn** ein nicht beschreibbares Protokoll keine Suche stört und die drei Beispiele oben Treffer statt Fehler liefern.
+- ✅ **Protokoll:** `NEO4J_MEMORY_USAGE_LOG=<Datei>`, leer bedeutet aus. Eine JSON-Zeile je Aufruf mit Zeit, Client, Werkzeug, Eingaben, Namen und Punktzahl der Treffer, Dauer und Fehler. Keine Observation-Texte, deshalb von Fehlern nur Typ und Code. Einträge werden nach 90 Tagen gelöscht.
+- ✅ **Auswertung:** `python -m mcp_neo4j_memory.usage_report <Datei>` zählt je Client, was aus den Suchen wurde.
+- ✅ **Sonderzeichen:** Scheitert eine Anfrage an der Suchsyntax, wird sie als einfacher Text wiederholt.
+- **Geklärt, Sitzung:** Es gibt keine stabile Kennung. Mit `stateless_http=True` vergibt der Server keine `mcp-session-id` und vergisst nach dem `initialize`, wer sich vorgestellt hat. Die Auswertung gruppiert je Client nach zeitlichem Abstand (10 Minuten, einstellbar). Im Protokoll steht keine Gruppe, damit sich der Abstand nachträglich ändern lässt.
+- **Abweichung vom Plan, `find_similar` ist dabei:** Auch damit finden Agenten Nodes. Außerdem ist seine Dauer einer der beiden Auslöser für Schritt 6. In die Trefferquote geht es nicht ein.
+- **Offen, Aufrufe der Dream Engine:** Der Server protokolliert den `User-Agent`. Die Engine setzt keinen eigenen und erscheint als `python-httpx/…`, wie jedes andere Python-Programm. Nötig ist dort eine Zeile in `HttpMcpClient._post`: `"User-Agent": "dream-engine/1.0"`. Von den protokollierten Werkzeugen nutzt sie bisher nur `find_similar`, die Trefferquote verfälscht sie also nicht.
+- **Grenze:** Aufrufe mit falschem Eingabetyp lehnt die MCP-Bibliothek ab, bevor der Server sie sieht. Sie fehlen im Protokoll.
 
 ## Schritt 2: Zeit und Herkunft
 
@@ -139,4 +139,4 @@ Zu prüfen sind dann:
 
 | Frage | Empfehlung |
 |---|---|
-| Suchanfragen protokollieren (Schritt 1) | vor Schritt 4 entscheiden |
+| Eigener `User-Agent` für die Dream Engine (Schritt 1) | ja, eine Zeile in der Engine |

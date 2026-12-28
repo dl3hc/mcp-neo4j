@@ -25,6 +25,7 @@ from .locking import Neo4jLocking
 from .similar import register_similar_tool
 from .lock_tools import register_lock_tools
 from .traversal import Neo4jTraversal, register_traversal_tools
+from .usage_log import LogUsage, UsageLog
 from .utils import format_namespace
 
 # Set up logging
@@ -53,7 +54,7 @@ class NoticeWrites(Middleware):
                 self.semantic.changed()
 
 
-def create_mcp_server(memory: Neo4jMemory, namespace: str = "") -> FastMCP:
+def create_mcp_server(memory: Neo4jMemory, namespace: str = "", usage_log: Optional[UsageLog] = None) -> FastMCP:
     """Create an MCP server instance for memory management."""
 
     namespace_prefix = format_namespace(namespace)
@@ -66,6 +67,8 @@ def create_mcp_server(memory: Neo4jMemory, namespace: str = "") -> FastMCP:
     semantic = getattr(memory, "semantic", None)
     if isinstance(semantic, SemanticIndex):
         mcp.add_middleware(NoticeWrites(semantic))
+    if usage_log is not None:
+        mcp.add_middleware(LogUsage(usage_log, namespace_prefix))
 
     @mcp.tool(
         name=namespace_prefix + "read_graph",
@@ -531,6 +534,7 @@ async def main(
     enforce_locks: bool = False,
     observation_history: bool = True,
     embedding_device: str = "off",
+    usage_log: str = "",
 ) -> None:
     logger.info(f"Starting Neo4j MCP Memory Server")
     logger.info(f"Connecting to Neo4j with DB URL: {neo4j_uri}")
@@ -577,7 +581,8 @@ async def main(
     ]
 
     # Create MCP server
-    mcp = create_mcp_server(memory, namespace)
+    logger.info(f"Usage log: {usage_log or 'OFF'}")
+    mcp = create_mcp_server(memory, namespace, UsageLog(usage_log) if usage_log else None)
     logger.info("MCP server created")
 
     # Loads the model and computes missing vectors while the server already answers

@@ -168,6 +168,46 @@ Both find the same. Single searches hardly get faster on the GPU, so it is only 
 
 Vectors are stored in `:MemoryEmbedding` nodes without relations. Deleting them loses nothing: `MATCH (v:MemoryEmbedding) DELETE v`.
 
+#### 📈 Measuring whether agents find what they need
+
+Set `NEO4J_MEMORY_USAGE_LOG` to a file, and the server appends one JSON line for every call of `search_memories`, `find_memories_by_name`, `get_neighbors`, `find_path` and `find_similar`. It is off by default.
+
+```json
+{"time": "2026-12-28T17:49:07.456Z", "client": "claude-code/2.1.356 (sdk-cli)", "tool": "search_memories", "args": {"query": "When is the shop closed that repairs my bike?"}, "ms": 49, "hitCount": 2, "hits": ["Miller's Workshop", "Bike"], "scoreBy": "meaning", "scores": [0.95, 0.899]}
+```
+
+| Field | Meaning |
+|---|---|
+| `client` | Program that called: its `User-Agent` over HTTP, otherwise the name it introduced itself with |
+| `args` | Inputs, texts cut to 500 characters and lists to 50 entries |
+| `hits`, `hitCount` | Names of the entities found (at most 50) and their full number |
+| `missing` | Names asked for that do not exist (for `find_similar` also those without vectors yet) |
+| `scores`, `scoreBy` | Only `search_memories`, per hit. `meaning`: similarity of its best observation, up to 1. `words`: score of the fulltext index, only comparable within one search |
+| `wordsOnly` | The embeddings were not available |
+| `error` | Type and code of the error, without its message |
+
+- **Private:** Texts of observations are never logged, but searches are, word for word. An agent that searches for a sentence it is about to store thereby logs it. The file is created readable for its owner only.
+- **Never in the way:** A separate thread writes the file. If that fails, the server logs one warning and answers as usual.
+- **Entries older than 90 days** are deleted at the start and once a day. If you switch the log off, delete the file yourself.
+- **Not logged:** calls whose inputs have a wrong type or are out of range, e.g. `limit: 100`. The MCP library rejects them before they reach the server's code.
+
+For a summary, run this in the folder of the server:
+
+```bash
+.venv/bin/python -m mcp_neo4j_memory.usage_report ~/memory-usage.jsonl --searches 20
+```
+
+It counts per client what became of the searches, and lists the last 20 of them:
+
+| Outcome | Meaning |
+|---|---|
+| `opened` | A hit was asked for by name afterwards: found |
+| `left` | Neither opened nor searched again. The answer of the search was enough, or was no help |
+| `again` | The next call was another search: the same question in other words, or a new one |
+| `nothing`, `error` | No hit, or no answer |
+
+The server cannot tell sessions apart, over HTTP every request stands alone. Calls of a client belong together until it pauses for more than 10 minutes (`--gap`). Agents that work at the same time with the same program are mixed, so compare the numbers over weeks and do not rely on a single one.
+
 #### 🔒 Detecting concurrent changes
 
 Every entity has a `version` that each write to it increments. The read tools return it. Pass it back as `expectedVersion` in `create_entities`, `add_observations` or `delete_observations`, and the write is rejected if the entity has changed since.
@@ -437,6 +477,7 @@ docker run --rm -p 8000:8000 \
 | `NEO4J_MCP_SERVER_ALLOWED_HOSTS`   | `localhost,127.0.0.1`                   | Comma-separated list of allowed hosts (DNS rebinding protection) |
 | `NEO4J_MEMORY_OBSERVATION_HISTORY` | `true`                                  | Record date and source of observations and keep replaced texts |
 | `NEO4J_MEMORY_EMBEDDING_DEVICE`    | `cpu`                                   | Where the embedding model for `search_memories` runs: `cpu`, `gpu` or `off` |
+| `NEO4J_MEMORY_USAGE_LOG`           | _(empty - off)_                         | File for the log of searches and lookups, see [Measuring whether agents find what they need](#-measuring-whether-agents-find-what-they-need) |
 | `NEO4J_NAMESPACE`                  | _(empty - no prefix)_                   | Namespace prefix for tool names (e.g., `myapp-read_graph`) |
 
 ### 🌐 SSE Transport for Legacy Web Access

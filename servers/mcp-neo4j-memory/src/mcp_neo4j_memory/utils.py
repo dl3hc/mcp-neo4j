@@ -212,4 +212,7 @@ def process_config(args: argparse.Namespace) -> dict[str, Union[str, int, None]]
         device = "cpu"
     config["embedding_device"] = device
 
+    # file for the log of searches and lookups (default: none)
+    config["usage_log"] = (os.getenv("NEO4J_MEMORY_USAGE_LOG") or "").strip()
+
     return config
