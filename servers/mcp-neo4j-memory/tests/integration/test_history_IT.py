@@ -211,6 +211,25 @@ async def test_merge_and_undo_through_the_mcp_tool(memory, driver):
     assert (await read(memory, "B"))[:3] == old_b[:3]
 
 
+async def test_undo_a_merge_of_two_entities_with_the_same_superseded_text(memory, driver):
+    await memory.create_entities([Entity(name="B", type="concept", observations=["a1", "b"])], agent_id="bob")
+    await supersede(driver, "A", ["a1"], ["new"], reason="older")
+    await asyncio.sleep(0.01)
+    await supersede(driver, "B", ["a1"], ["b"], reason="newer")
+    old_a, old_b = await read(memory, "A"), await read(memory, "B")
+    await apply(driver, "m", expected_versions={"A": 2, "B": 2}, delete_entities=["B"], move_superseded={"B": "A"})
+    assert (await read(memory))[2] == old_b[2]      # the younger entry wins
+
+    await apply(driver, "u", expected_versions={"A": 3},
+                create_entities=[{"name": "B", "type": "concept", "observations": ["b"]}],
+                purge_superseded=[{"entityName": "A", "observations": ["a1"]}],
+                restore_superseded=[{"entityName": n, "superseded": list(old[2].values())} for n, old in (("A", old_a), ("B", old_b))],
+                restore_info=[{"entityName": "B", "observations": [
+                    {"text": t, "createdAt": i[0], "agent": i[1], "source": i[2]} for t, i in old_b[1].items()]}])
+    assert (await read(memory, "A"))[:3] == old_a[:3]
+    assert (await read(memory, "B"))[:3] == old_b[:3]
+
+
 async def test_split_moves_observations_of_known_and_unknown_age(memory, driver):
     await make_legacy(driver)
     await memory.add_observations([ObservationAddition(entityName="A", observations=["a3"])], agent_id="ann")

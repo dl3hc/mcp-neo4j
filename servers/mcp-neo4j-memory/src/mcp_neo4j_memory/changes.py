@@ -214,6 +214,7 @@ def _check_history(change: ChangeSet, stored: Dict[str, StoredState], final: Dic
         elif (name, text) in added:
             problem("observation is added and purged at the same time", entity=name, observation=text)
 
+    superseded -= purged        # may be replaced by a restored entry
     superseded |= {(s.entityName, text) for s in change.supersede_observations for text in s.oldObservations}
     for r in change.restore_superseded:
         for entry in r.superseded:
