@@ -96,7 +96,7 @@ def create_mcp_server(memory: Neo4jMemory, namespace: str = "") -> FastMCP:
                                           openWorldHint=True))
     async def create_entities(
         entities: list[Entity] = Field(..., description="List of entities to create with name, type, and observations"),
-        agent_id: Optional[str] = Field(default=None, description="Your agent id - required to override your own active lock on an existing entity"),
+        agent_id: Optional[str] = Field(default=None, description="Your agent id - stored as author of new observations, and required to override your own active lock on an existing entity"),
     ) -> ToolResult:
         """Create multiple new entities in the knowledge graph.
 
@@ -207,7 +207,7 @@ def create_mcp_server(memory: Neo4jMemory, namespace: str = "") -> FastMCP:
                                           openWorldHint=True))
     async def add_observations(
         observations: list[ObservationAddition] = Field(..., description="List of observations to add to existing entities"),
-        agent_id: Optional[str] = Field(default=None, description="Your agent id - required to override your own active lock on the target entity"),
+        agent_id: Optional[str] = Field(default=None, description="Your agent id - stored as author of new observations, and required to override your own active lock on the target entity"),
     ) -> ToolResult:
         """Add new observations/facts to existing entities in the knowledge graph.
 
