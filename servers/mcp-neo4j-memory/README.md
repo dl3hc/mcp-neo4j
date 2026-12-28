@@ -200,6 +200,16 @@ Require the [APOC](https://neo4j.com/docs/apoc/current/) plugin.
      - `avoid` (array of strings, optional): Entities the path must not pass through. Useful for hubs that connect everything without explaining anything
    - Returns: Ordered nodes and typed relations; `found: false` means no path within `maxDepth` under the given filters, and `deeperSearchPossible: true` that a retry with a larger `max_depth` is allowed
 
+- `find_similar`
+   - Entities, or single observations, with a similar meaning, whatever their words or language. For finding candidates: a missing relation, a duplicate, a text that repeats or contradicts another. Only available with embeddings, see [Search by meaning](#-search-by-meaning)
+   - Input:
+     - `names` (array of strings): Entities to find similar ones for
+     - `level` (`entities` | `observations`, default `entities`): Compare whole entities, or single texts with those of other entities
+     - `limit` (int, default 5, max 50): Hits per name
+     - `min_score` (float, default 0.3): Unrelated entities score around 0, the same topic from about 0.4, two entities about the same thing mostly above 0.65
+     - `max_observation_chars` (int, default 300, 0 = full text)
+   - Returns: Per name the hits with `score` and whether they are already `connected` (best first), and in `missing` the names that do not exist or have no vectors yet
+
 - `get_map`
    - Names, types and relations of the whole graph, without observations
 

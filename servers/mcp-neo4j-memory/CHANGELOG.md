@@ -17,6 +17,7 @@
 * Traversal tools return JSON instead of Python `repr` as text content.
 
 ### Added
+* `find_similar`: entities or observations with a similar meaning to given entities, from the stored embeddings. Only offered if embeddings are switched on.
 * `search_memories` also finds similar meanings, across languages, with an embedding model inside the server. `NEO4J_MEMORY_EMBEDDING_DEVICE` selects `cpu` (default), `gpu` or `off`; `run.sh` installs the packages it needs. Without the model, searches go by words only as before, and `notice` says so.
 * Date, author and source of every new observation, returned by `find_memories_by_name` as `observationInfo`. `create_entities` and `add_observations` accept an optional `source`. Existing observations are of unknown age.
 * `supersede_observations`: replaces observations; the old texts leave searches and reads but stay available with the new parameter `include_superseded` of `find_memories_by_name` and `read_graph`.

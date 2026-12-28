@@ -10,8 +10,7 @@ logger.setLevel(logging.INFO)
 # response, never rejected outright. Keep this in sync with neo4j-schema.md by hand.
 KNOWN_RELATION_TYPES = frozenset({
     "HAS_PART", "PART_OF", "DEPENDS_ON", "CAUSES", "PRECEDES", "OWNS", "USES",
-    "CONNECTS_TO", "WORKS_ON", "LEADS", "PREFERS", "HAS_FACT", "HAS_PREFERENCE",
-    "HAS_MESSAGE", "MENTIONS", "LOCATED_IN",
+    "CONNECTS_TO", "WORKS_ON", "LEADS", "PREFERS", "LOCATED_IN",
 })
 
 # entity-model.md: "~5 obs on a node = strong signal to apply the query-independence test."

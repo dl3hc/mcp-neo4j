@@ -98,9 +98,10 @@ Die Arbeit macht die Dream Engine. Der Server braucht dafür nur die Erweiterung
 
 ## Schritt 5: Grundlagen für Verknüpfungen und Widersprüche
 
-- **Ähnliches finden:** Lesewerkzeug für ähnliche Observations und Nodes auf Basis der Embeddings.
+- ✅ **Ähnliches finden:** `find_similar` liefert ähnliche Nodes oder Observations aus den gespeicherten Embeddings, mit Ähnlichkeit und ob schon eine Kante besteht. Ohne Embeddings fehlt das Werkzeug in `tools/list`, daran erkennt es die Dream Engine. Den Wortvergleich rechnet die Engine selbst dazu, die Mischung findet mehr (Messung in `dream_engine/docs/roadmap.md`).
 - **Kanten mit Herkunft:** `createdBy`, `runId` und `evidence`, damit sich Kanten der Dream Engine erkennen und gesammelt zurücknehmen lassen.
-- **Vokabular** in `guards.py` an `neo4j-schema.md` angleichen.
+- ✅ **Vokabular** in `guards.py` an `neo4j-schema.md` angeglichen: `HAS_FACT`, `HAS_PREFERENCE`, `HAS_MESSAGE` und `MENTIONS` lösen jetzt eine Warnung aus.
+- **Alias** (offen aus Schritt 4) kommt erst, wenn die Dream Engine Nodes nach Bedeutung zusammenführt.
 
 ## Bewusst nicht geplant
 

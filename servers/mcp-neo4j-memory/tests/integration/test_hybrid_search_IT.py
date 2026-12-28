@@ -139,3 +139,22 @@ async def test_vectors_are_invisible_and_leave_versions_alone(memory):
     graph = await memory.read_graph()
     assert {e.name: e.version for e in graph.entities} == before
     assert graph.relations == []
+
+
+async def test_find_similar_reads_the_stored_vectors(memory):
+    from mcp_neo4j_memory.neo4j_memory import Relation
+    from mcp_neo4j_memory.similar import find
+    with pytest.raises(RuntimeError, match="not available yet"):
+        await find(memory.semantic, ["Garage"], "entities", 5, -1, 0)
+    await memory.create_entities([Entity(name="Workshop", type="concept", observations=["repairs every car", "auto parts"])])
+    await memory.create_relations([Relation(source="Workshop", target="Garage", relationType="PART_OF")])
+    await fill(memory)
+    memory.semantic._embedder.encoded.clear()
+    answer = await find(memory.semantic, ["Garage", "Nobody"], "observations", 50, -1, 0)
+    assert answer["missing"] == ["Nobody"]
+    hit = next(h for h in answer["results"][0]["similar"] if h["observation"] == "The vehicle needs new tyres")
+    assert (hit["name"], hit["connected"]) == ("Workshop", True)
+    # A deleted text no longer counts, even though its vector is still there
+    await memory.delete_observations([ObservationDeletion(entityName="Workshop", observations=["repairs every car", "auto parts"])])
+    assert "Workshop" not in [h["name"] for h in (await find(memory.semantic, ["Garage"], "entities", 9, -1, 0))["results"][0]["similar"]]
+    assert memory.semantic._embedder.encoded == []      # the model is not needed
