@@ -33,7 +33,7 @@ def entry(text, **extra):
 
 def plan(stored=STORED, **change):
     change = ChangeSet(**{"expected_versions": VERSIONS, **change})
-    final = check_changes(change, stored, set())
+    final = check_changes(change, stored, {})
     return final, plan_companions(change, stored, final, NOW, "me")
 
 

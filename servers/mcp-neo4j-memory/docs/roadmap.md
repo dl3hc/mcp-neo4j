@@ -99,13 +99,15 @@ Die Arbeit macht die Dream Engine. Der Server braucht dafür nur die Erweiterung
 ## Schritt 5: Grundlagen für Verknüpfungen und Widersprüche
 
 - ✅ **Ähnliches finden:** `find_similar` liefert ähnliche Nodes oder Observations aus den gespeicherten Embeddings, mit Ähnlichkeit und ob schon eine Kante besteht. Ohne Embeddings fehlt das Werkzeug in `tools/list`, daran erkennt es die Dream Engine. Den Wortvergleich rechnet die Engine selbst dazu, die Mischung findet mehr (Messung in `dream_engine/docs/roadmap.md`).
-- **Kanten mit Herkunft** (Voraussetzung für Umbau 5c der Dream Engine): `createdBy`, `runId` und `evidence` (wörtliches Zitat), damit sich Kanten der Dream Engine erkennen und gesammelt zurücknehmen lassen.
+- ✅ **Kanten mit Herkunft** (Voraussetzung für Umbau 5c der Dream Engine): `createdBy`, `runId` und `evidence` (wörtliches Zitat), damit sich Kanten der Dream Engine erkennen und gesammelt zurücknehmen lassen.
   - Alle drei sind optional. Kein Zeitraum und keine Sicherheit, dafür gibt es keinen Fall.
   - Nur beim Anlegen: Besteht die Kante schon, bleibt sie unverändert und bekommt keine Herkunft.
-  - Lesewerkzeuge geben die Angaben zurück, wo sie vorhanden sind. Verschiebt `apply_changes` eine Kante, bleiben sie erhalten.
+  - `find_memories_by_name` und `read_graph` geben die Angaben zurück, wo sie vorhanden sind, `get_neighbors` das Zitat nur mit `include_observations`. Die Suche lässt sie weg, damit Treffer klein bleiben.
+  - Beim Zusammenführen wandern sie mit, wenn `apply_changes` einen Node löscht und seine Kante an einem anderen neu anlegt. Eine von Hand korrigierte Kante erbt sie nicht.
+  - Wer beim Löschen eine `runId` angibt, löscht nur die Kante dieses Laufs.
   - **Fertig, wenn** sich an einer Kopie alle Kanten eines Laufs über ihre `runId` entfernen lassen und jede andere Kante unverändert bleibt.
-- **Typ eines Nodes ändern:** über `apply_changes`, mit Prüfung von Sperre und Version. Das alte Label wird dabei durch das neue ersetzt, `:Memory` bleibt. Heute kann `apply_changes` das nicht, und `create_entities` setzt bei einem vorhandenen Node das neue Label, ohne das alte zu entfernen (im Code gelesen, nicht ausprobiert). Auch das wird behoben. Gebraucht wird es für die einmalige Bereinigung der alten Typen, über die Chris je Eintrag entscheidet.
-- **Hinweis bei unüblichem Node-Typ:** Wie beim Kantenvokabular nur eine Warnung in der Antwort, nie eine Ablehnung, denn das Schema ist bewusst offen. Die üblichen Typen stehen in `neo4j-schema.md`. Auch eine andere Schreibweise (`EVENT` statt `event`) löst den Hinweis aus.
+- ✅ **Typ eines Nodes ändern:** über `change_types` in `apply_changes`, mit Prüfung von Sperre und Version. Das alte Label wird dabei durch das neue ersetzt, `:Memory` bleibt. Auch `create_entities` ließ das alte Label stehen, das ist behoben. Gebraucht wird es für die einmalige Bereinigung der alten Typen, über die Chris je Eintrag entscheidet.
+- ✅ **Hinweis bei unüblichem Node-Typ:** Wie beim Kantenvokabular nur eine Warnung in der Antwort, nie eine Ablehnung, denn das Schema ist bewusst offen. Die üblichen Typen stehen in `neo4j-schema.md`. Auch eine andere Schreibweise (`EVENT` statt `event`) löst den Hinweis aus.
 - ✅ **Vokabular** in `guards.py` an `neo4j-schema.md` angeglichen: `HAS_FACT`, `HAS_PREFERENCE`, `HAS_MESSAGE` und `MENTIONS` lösen jetzt eine Warnung aus.
 - **Alias** (offen aus Schritt 4) kommt erst, wenn die Dream Engine Nodes nach Bedeutung zusammenführt.
 

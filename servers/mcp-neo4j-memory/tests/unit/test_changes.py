@@ -2,6 +2,7 @@
 
 import pytest
 
+from mcp_neo4j_memory import guards
 from mcp_neo4j_memory.changes import ChangeRejected, ChangeSet, StoredState, check_changes
 
 STORED = {
@@ -22,7 +23,7 @@ def obs(name, *texts, **extra):
 
 
 def check(stored=STORED, edges=EDGES, **change):
-    return check_changes(ChangeSet(**change), stored, set(edges))
+    return check_changes(ChangeSet(**change), stored, dict.fromkeys(edges, {}))
 
 
 MERGE = dict(
@@ -91,3 +92,19 @@ def test_all_problems_are_reported_at_once():
 
 def test_dangling_entity_may_be_filled_in_the_same_change():
     check(expected_versions={"Empty": 1}, add_observations=[obs("Empty", "x")], create_relations=[rel("A", "Empty")])
+
+
+def test_fingerprint_is_the_same_as_before_the_new_fields():
+    """A change that was applied before an update of the server is still recognised afterwards."""
+    relation = {"source": "a", "target": "b", "relationType": "USES"}
+    dumped = ChangeSet(create_relations=[relation]).model_dump()
+    assert dumped["create_relations"] == [relation]
+    assert ChangeSet(create_relations=[relation]).fingerprint() != ChangeSet(
+        create_relations=[{**relation, "runId": "r"}]).fingerprint()
+
+
+@pytest.mark.parametrize("entity_type, hint", [
+    ("concept", None), ("Project", "usually written 'project'"), ("EVENT", "not one of the usual")])
+def test_entity_type_warning(entity_type, hint):
+    warning = guards.entity_type_warning(entity_type)
+    assert warning is None if hint is None else hint in warning
