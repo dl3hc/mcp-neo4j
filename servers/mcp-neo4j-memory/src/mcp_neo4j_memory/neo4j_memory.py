@@ -10,6 +10,7 @@ from .history import ObservationInfo, OmitsUnset, SupersededObservation, describ
 from .embeddings import SemanticIndex
 from .search_query import lucene_query, plain_query, search_terms, uses_syntax
 from .search_ranking import WORD_HITS, best_first, fuse, words
+from .usage_log import note
 
 # Set up logging
 logger = logging.getLogger('mcp_neo4j_memory')
@@ -239,11 +240,11 @@ HITS_BY_WORDS = """
 HITS_BY_NAME = """
             UNWIND range(0, size($names) - 1) AS position
             MATCH (entity:Memory { name: $names[position] })
-            WITH entity, position
+            WITH entity, null AS score, position
             ORDER BY position
 """
 RETURN_HITS = """
-            WITH collect(entity) AS hits
+            WITH collect(entity) AS hits, collect(score) AS scores
             // No UNWIND over the relations: hits without any relation would vanish with it.
             RETURN [hit IN hits | {
                 name: hit.name,
@@ -255,7 +256,7 @@ RETURN_HITS = """
                 source: startNode(r).name,
                 target: endNode(r).name,
                 relationType: type(r)
-            }]) AS relations
+            }]) AS relations, scores
 """
 
 
@@ -810,6 +811,8 @@ class Neo4jMemory:
             result = await self.driver.execute_query(HITS_BY_NAME + RETURN_HITS, {"names": ranking},
                                                      routing_control=RoutingControl.READ)
 
+        if notice:
+            note(wordsOnly=True)
         if not result.records:
             return KnowledgeGraph(entities=[], relations=[], notice=notice)
 
@@ -832,6 +835,12 @@ class Neo4jMemory:
                 version=node.get('version') or 0,
                 omittedObservations=len(order) - len(shown) or None,
             ))
+
+        if ranking is None:
+            note(scoreBy="words", scores=result.records[0].get("scores") or [])
+        else:
+            note(scoreBy="meaning",
+                 scores=[max(similar.get(entity.name, {}).values(), default=None) for entity in entities])
 
         hit_names = {entity.name for entity in entities}
         ordered_relations = order_search_relations(relations, hit_names)
