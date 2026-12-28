@@ -197,7 +197,20 @@ For a summary, run this in the folder of the server:
 .venv/bin/python -m mcp_neo4j_memory.usage_report ~/memory-usage.jsonl --searches 20
 ```
 
-It counts per client what became of the searches, and lists the last 20 of them:
+It counts per client what became of the searches, and lists the last 20 of them (invented example, times in UTC):
+
+```text
+claude-code: 8 calls in 4 groups, 2027-01-04 to 2027-01-05
+  find_memories_by_name: 3, 0 errors, 1 asked for unknown names, median 29 ms, max 31 ms
+  search_memories: 5, 0 errors, 0 asked for unknown names, median 55 ms, max 61 ms
+  searches: 2 opened (40%), 1 left (20%), 1 again (20%), 1 nothing (20%), 0 error (0%)
+  first opened hit: on average at place 1.0
+    2027-01-04T09:10 opened  "Wann hat die Fahrradwerkstatt zu?" -> Werkstatt Huber
+    2027-01-04T14:02 again   "Filter wechseln"
+    2027-01-04T14:03 opened  "Wann wird der Filter der Heizung gewechselt?" -> Heizung
+    2027-01-05T10:30 left    "Wie oft Kaffeemaschine entkalken?"
+    2027-01-05T16:46 nothing "Backup"
+```
 
 | Outcome | Meaning |
 |---|---|
@@ -205,6 +218,13 @@ It counts per client what became of the searches, and lists the last 20 of them:
 | `left` | Neither opened nor searched again. The answer of the search was enough, or was no help |
 | `again` | The next call was another search: the same question in other words, or a new one |
 | `nothing`, `error` | No hit, or no answer |
+
+What to look at:
+
+- **Many `again`:** Read the list. Is the same question asked again in other words, the first search did not find it: look at the name and the texts of the entity that was opened in the end. New questions are harmless.
+- **`nothing`, or many unknown names:** The knowledge is missing, or agents expect it under another name. `grep '"missing"' FILE` shows which names.
+- **First opened hit far from place 1:** The right entity is found, but others are ranked before it.
+- **Errors:** `grep '"error"' FILE` shows their type and time, the log of the server at that time shows the details.
 
 The server cannot tell sessions apart, over HTTP every request stands alone. Calls of a client belong together until it pauses for more than 10 minutes (`--gap`). Agents that work at the same time with the same program are mixed, so compare the numbers over weeks and do not rely on a single one.
 
