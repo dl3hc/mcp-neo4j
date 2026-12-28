@@ -133,6 +133,12 @@ def test_current_observation_becomes_superseded_again():
     assert rows == {("A", "a1"): GONE._replace(supersededBy=["a2"])}
 
 
+def test_superseded_entry_is_replaced_by_an_older_one():
+    _, rows = plan(purge_superseded=[obs("A", "a0")],
+                   restore_superseded=[{"entityName": "A", "superseded": [entry("a0", supersededAt=to_iso(40))]}])
+    assert rows == {("A", "a0"): GONE._replace(supersededAt=40)}
+
+
 def test_rewording_with_the_date_of_the_old_text():
     info = {"text": "new", "createdAt": to_iso(10), "agent": "ann", "source": "repo@1"}
     _, rows = plan(supersede_observations=[sup("A", ["a1"], ["new"])], restore_info=[{"entityName": "A", "observations": [info]}])
@@ -175,6 +181,8 @@ def test_target_of_a_move_is_changed_as_well_with_several_items_per_entity():
     ("is a current observation", dict(restore_superseded=[{"entityName": "A", "superseded": [entry("a1")]}])),
     ("is already superseded", dict(restore_superseded=[{"entityName": "A", "superseded": [entry("a0")]}])),
     ("is already superseded", dict(restore_superseded=[{"entityName": "A", "superseded": [entry("z"), entry("z")]}])),
+    ("is already superseded", dict(purge_superseded=[obs("A", "a0")],
+                                   restore_superseded=[{"entityName": "A", "superseded": [entry("a0"), entry("a0")]}])),
     ("is already superseded", dict(supersede_observations=[sup("A", ["a1"], ["x"])],
                                    restore_superseded=[{"entityName": "A", "superseded": [entry("a1")]}])),
     ("restore_info is only for", dict(restore_info=[{"entityName": "A", "observations": [{"text": "a1"}]}])),
