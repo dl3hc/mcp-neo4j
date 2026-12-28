@@ -12,6 +12,7 @@
 * `create_entities`: giving an existing entity another type left the label of the old type on the node.
 
 ### Changed
+* `create_entities`, `add_observations`: the hint to split an entity from 5 observations on (`decomposeHint`) is replaced by `sizeHint`. It appears from 6000 characters on and advises to replace outdated observations and merge repetitions first.
 * `search_memories`: returns only the 3 observations of each match that fit the query best, instead of all, and counts the others in `omittedObservations`. The new parameter `max_observations` changes the number (0 = all, as before).
 * `find_path`: default depth raised from 5 to 10 and maximum from 5 to 25; the response echoes `maxDepth`, and `deeperSearchPossible` tells whether a search without result can be repeated with a larger `max_depth`.
 * `get_neighbors`: with `include_observations`, observations are truncated to 300 characters by default (see `max_observation_chars`).

@@ -17,8 +17,9 @@ KNOWN_RELATION_TYPES = frozenset({
 # still accepted.
 KNOWN_ENTITY_TYPES = frozenset({"project", "concept", "person", "preference"})
 
-# entity-model.md: "~5 obs on a node = strong signal to apply the query-independence test."
-DECOMPOSE_OBSERVATION_THRESHOLD = 5
+# From this size on, tidying up an entity is worth it. The Dream Engine consolidates from the same size: in smaller
+# entities there is little to gain. The number of observations says little, many short ones are no problem.
+LARGE_ENTITY_CHARS = 6000
 
 # Jaro-Winkler similarity bar for the fuzzy-duplicate warning on newly created entities.
 # Matches the char-similarity bar used for offline merging
@@ -71,15 +72,14 @@ def entity_type_warning(entity_type: str) -> Optional[str]:
     )
 
 
-def decompose_hint(observation_count: int) -> Optional[str]:
-    """Soft nudge (never a hard block) once a node crosses the entity-model.md decompose signal."""
-    if observation_count >= DECOMPOSE_OBSERVATION_THRESHOLD:
-        return (
-            f"{observation_count} observations on this entity - apply the query-independence "
-            "test (entity-model.md): would a query for one of these also need the others? "
-            "If not, consider decomposing into HAS_PART children."
-        )
-    return None
+def size_hint(characters: int) -> Optional[str]:
+    """Soft nudge (never a hard block) to tidy up an entity whose observations have become long."""
+    if characters < LARGE_ENTITY_CHARS:
+        return None
+    return (
+        f"the observations of this entity have {characters} characters - replace outdated ones and merge repetitions "
+        "with supersede_observations. Split the entity only if it covers topics that are looked up independently."
+    )
 
 
 def dedup_hint(matches: List[Dict[str, Any]]) -> Optional[str]:

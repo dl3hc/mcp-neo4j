@@ -277,12 +277,18 @@ async def test_no_dedup_hint_on_update_to_existing_entity(memory: Neo4jMemory):
 
 
 @pytest.mark.asyncio
-async def test_decompose_hint_appears_past_threshold(memory: Neo4jMemory):
-    await memory.create_entities([Entity(name="Overloaded", type="thing", observations=["o1", "o2", "o3"])])
-    applied, warnings = await memory.add_observations([
-        ObservationAddition(entityName="Overloaded", observations=["o4", "o5"])
-    ])
-    assert any("decomposeHint" in w for w in warnings)
+async def test_size_hint_depends_on_the_length_not_the_number(memory: Neo4jMemory):
+    _, warnings = await memory.create_entities([Entity(name="Many", type="concept", observations=[f"o{i}" for i in range(20)])])
+    assert not any("sizeHint" in w for w in warnings)
+    _, warnings = await memory.create_entities([Entity(name="Long", type="concept", observations=["a" * 3000, "b" * 2999])])
+    assert not any("sizeHint" in w for w in warnings)
+    # An observation that exists does not count twice.
+    _, warnings = await memory.add_observations([ObservationAddition(entityName="Long", observations=["a" * 3000])])
+    assert not any("sizeHint" in w for w in warnings)
+    _, warnings = await memory.add_observations([ObservationAddition(entityName="Long", observations=["c"])])
+    assert [w["entity"] for w in warnings if "sizeHint" in w] == ["Long"]
+    _, warnings = await memory.create_entities([Entity(name="Long", type="concept", observations=[])])
+    assert any("sizeHint" in w for w in warnings)
 
 
 # --- C) Traversal --------------------------------------------------------------------
