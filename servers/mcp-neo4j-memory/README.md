@@ -78,7 +78,7 @@ The server offers these core tools:
    - Input:
      - `entities`: Array of objects with:
        - `name` (string): Name of the entity
-       - `type` (string): Type of the entity  
+       - `type` (string): Type of the entity. An unusual one is accepted with a hint in `warnings`. For an existing entity it replaces the type
        - `observations` (array of strings): Initial observations about the entity
        - `source` (string, optional): What the observations are based on, e.g. repo and commit
    - Returns: Created entities
@@ -97,12 +97,14 @@ The server offers these core tools:
        - `source` (string): Name of source entity
        - `target` (string): Name of target entity
        - `relationType` (string): Type of relation
+       - `createdBy`, `runId`, `evidence` (string, optional): Only for programs that create relations on their own: their name, the run, and the literal text the relation is based on. An existing relation stays as it is
    - Returns: Created relations
+   - `find_memories_by_name` and `read_graph` return these three fields where they exist, `get_neighbors` returns `evidence` only with `include_observations`
 
 - `delete_relations`
    - Delete multiple relations from the graph
    - Input:
-     - `relations`: Array of objects with same schema as create_relations
+     - `relations`: Array of objects with same schema as create_relations. If `createdBy`, `runId` or `evidence` is given, only a relation with the same value is deleted
    - Returns: Success confirmation
 
 #### 📝 Observation Management Tools
@@ -179,19 +181,22 @@ This only blocks writes when the server runs with `NEO4J_MEMORY_ENFORCE_LOCKS=tr
    - Input:
      - `change_id` (string): Unique id you choose. Repeating a call with the same id and content does not apply it twice (remembered for 30 days)
      - `agent_id` (string): Your identifier
-     - `expected_versions` (object): Entity name -> version. Required for every entity whose observations change or that is deleted
+     - `expected_versions` (object): Entity name -> version. Required for every entity whose observations or type change or that is deleted
      - `create_entities`, `add_observations`, `create_relations`, `delete_relations`, `delete_observations`, `delete_entities`: same shapes as in the individual tools
+     - `change_types` (object): Entity name -> new type. Replaces the label of the old type, too
      - `supersede_observations`: same shape as in the individual tool, without `expectedVersion`
      - `purge_superseded`: Array of `entityName` and `observations`, deletes superseded texts permanently
      - `move_superseded` (object): Deleted entity -> entity that takes over its superseded texts
      - `restore_superseded` (array of `entityName` and `superseded`), `restore_info` (array of `entityName` and `observations` with `text`, `createdAt`, `agent`, `source`): Only to undo a deletion, with the entries as returned by a read
-   - Returns: New version of every written entity
+   - Returns: New version of every written entity, `existingRelations` if relations to create already existed, and `warnings` about unusual types
    - Locks and versions are always enforced, regardless of `NEO4J_MEMORY_ENFORCE_LOCKS`. Nothing is skipped silently: a missing entity, observation or relation, an entity to create that already exists, and an entity to delete with relations or superseded texts that the change does not list all reject the whole change. The error lists every reason.
    - An observation that is deleted from one entity and added to another with the same text keeps its date and source.
+   - A relation to delete with a `runId` (or `createdBy`, `evidence`) that differs from the stored one rejects the change. To undo a run, pass its relations as `read_graph` returns them.
+   - If an entity is deleted and its relation is created again with another entity in its place, the relation keeps its `createdBy`, `runId` and `evidence`, unless the change gives its own.
 
 #### 🧭 Traversal Tools
 
-Require the [APOC](https://neo4j.com/docs/apoc/current/) plugin.
+Require the [APOC](https://neo4j.com/docs/apoc/current/) plugin, like `create_entities` and `apply_changes`.
 
 - `get_neighbors`
    - Neighborhood around one or more entities, up to 4 hops

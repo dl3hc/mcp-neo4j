@@ -28,7 +28,7 @@ from mcp.types import TextContent, ToolAnnotations
 from . import guards
 from .history import (UNKNOWN, Companions, ObservationPurge, ObservationSupersession, Origin, OriginRestore, Superseded,
                       SupersededRestore, companion_row, read_companions, text_hash)
-from .neo4j_memory import Entity, ObservationAddition, ObservationDeletion, Relation
+from .neo4j_memory import Entity, ObservationAddition, ObservationDeletion, Relation, TypeName, stored_origin
 
 logger = logging.getLogger('mcp_neo4j_memory')
 logger.setLevel(logging.INFO)
@@ -39,7 +39,11 @@ KEEP_CHANGE_IDS_DAYS = 30
 # Fields of apply_changes that belong to the history of observations, see history.py
 HISTORY_FIELDS = ("supersede_observations", "purge_superseded", "restore_superseded", "move_superseded", "restore_info")
 
+# Fields that did not exist from the start, see ChangeSet.fingerprint
+LATER_FIELDS = (*HISTORY_FIELDS, "change_types")
+
 Edge = Tuple[str, str, str]     # source, relation type, target
+Edges = Dict[Edge, Dict[str, str]]      # -> its origin, see Relation.origin
 
 
 class ChangeRejected(Exception):
@@ -63,13 +67,14 @@ class ChangeSet(BaseModel):
     restore_superseded: List[SupersededRestore] = Field(default_factory=list)
     move_superseded: Dict[str, str] = Field(default_factory=dict)
     restore_info: List[OriginRestore] = Field(default_factory=list)
+    change_types: Dict[str, TypeName] = Field(default_factory=dict)
 
     def changed_entities(self) -> Set[str]:
-        """Entities whose observations or superseded texts are written, apart from deleting the entity."""
+        """Entities whose type, observations or superseded texts are written, apart from deleting the entity."""
         items = [*self.add_observations, *self.delete_observations, *self.supersede_observations,
                  *self.restore_superseded, *self.restore_info]
         purged = {p.entityName for p in self.purge_superseded} - set(self.delete_entities)
-        return {i.entityName for i in items} | purged | set(self.move_superseded.values())
+        return {i.entityName for i in items} | purged | set(self.move_superseded.values()) | set(self.change_types)
 
     def entity_names(self) -> List[str]:
         """Every entity involved, sorted: all callers lock in the same order."""
@@ -79,8 +84,8 @@ class ChangeSet(BaseModel):
         return sorted(names)
 
     def fingerprint(self) -> str:
-        # Unused history fields are left out, so that changes applied before they existed are still recognised.
-        content = {k: v for k, v in self.model_dump().items() if v or k not in HISTORY_FIELDS}
+        # Unused later fields are left out, so that changes applied before they existed are still recognised.
+        content = {k: v for k, v in self.model_dump().items() if v or k not in LATER_FIELDS}
         return hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()
 
 
@@ -90,19 +95,20 @@ class StoredState(NamedTuple):
     locked_by: Optional[str] = None     # another agent with a lock that has not expired
     origins: Dict[str, Origin] = {}             # per current observation, if known
     superseded: Dict[str, Superseded] = {}      # per superseded text
+    type: Optional[str] = None
 
 
 def _edge(r: Relation) -> Edge:
     return r.source, r.relationType, r.target
 
 
-def check_changes(change: ChangeSet, stored: Dict[str, StoredState], edges: Set[Edge]) -> Dict[str, List[str]]:
+def check_changes(change: ChangeSet, stored: Dict[str, StoredState], edges: Edges) -> Dict[str, List[str]]:
     """Check a change against the current graph.
 
     `stored` holds the entities involved that exist. `edges` holds at least every edge of the entities to delete
-    and every edge that starts at the source of a relation to delete.
+    and every edge that starts at the source of a relation to create or delete.
 
-    Returns the final observations of every entity that is created or whose observations are written.
+    Returns the final observations of every entity that is created or changed.
     Raises ChangeRejected with all problems, not only the first.
     """
     problems: List[Dict[str, Any]] = []
@@ -145,6 +151,12 @@ def check_changes(change: ChangeSet, stored: Dict[str, StoredState], edges: Set[
     for name in sorted(changed & deleted):
         problem("is changed and deleted at the same time", entity=name)
 
+    for name, new_type in sorted(change.change_types.items()):
+        if name in created:
+            problem("is created and changes its type at the same time", entity=name)
+        elif name in stored and stored[name].type == new_type:
+            problem("already has this type", entity=name, type=new_type)
+
     # observations
     final: Dict[str, List[str]] = {name: list(stored[name].observations) if name in stored else [] for name in changed}
     for e in change.create_entities:
@@ -181,6 +193,8 @@ def check_changes(change: ChangeSet, stored: Dict[str, StoredState], edges: Set[
     for r in change.delete_relations:
         if _edge(r) not in edges:
             problem("relation not found", relation=list(_edge(r)))
+        elif not r.origin().items() <= edges[_edge(r)].items():
+            problem("relation has another origin", relation=list(_edge(r)), currentOrigin=edges[_edge(r)])
     for r in change.create_relations:
         relation = list(_edge(r))
         if guards.is_self_loop(r.source, r.target):
@@ -194,13 +208,37 @@ def check_changes(change: ChangeSet, stored: Dict[str, StoredState], edges: Set[
             problem("dangling target (target has no observations)", relation=relation)
     # Relations do not change the version of an entity. Without this check, a relation that another agent has
     # added since the read would vanish together with the entity.
-    for source, kind, target in sorted(edges - gone):
+    for source, kind, target in sorted(edges.keys() - gone):
         for name in sorted(deleted & {source, target}):
             problem("still has a relation that is not in delete_relations", entity=name, relation=[source, kind, target])
 
     if problems:
         raise ChangeRejected(problems)
     return final
+
+
+def plan_origins(change: ChangeSet, edges: Edges) -> List[Dict[str, str]]:
+    """The origin of every relation to create, in order.
+
+    A relation that loses one end because that entity is deleted, and is created again with another entity in its
+    place, has moved: it takes its origin along. If it takes the place of several and one of them has no origin, it
+    gets none, because then it is not the work of a program alone.
+    """
+    deleted = set(change.delete_entities)
+    origins = []
+    for r in change.create_relations:
+        replaced = [edges[_edge(old)] for old in change.delete_relations if old.relationType == r.relationType and (
+            (old.source == r.source and old.target in deleted) or (old.target == r.target and old.source in deleted))]
+        origins.append(r.origin() or (replaced[0] if replaced and all(replaced) else {}))
+    return origins
+
+
+def change_warnings(change: ChangeSet) -> List[Dict[str, Any]]:
+    """The hints about types that the single tools give, too."""
+    types = {**{e.name: e.type for e in change.create_entities}, **change.change_types}
+    hints = [{"entity": name, "typeHint": guards.entity_type_warning(t)} for name, t in types.items()]
+    hints += [{"relation": list(_edge(r)), "warning": guards.relation_type_warning(r.relationType)} for r in change.create_relations]
+    return [h for h in hints if (h.get("typeHint") or h.get("warning"))]
 
 
 def _check_history(change: ChangeSet, stored: Dict[str, StoredState], final: Dict[str, List[str]],
@@ -328,7 +366,7 @@ class Neo4jChanges:
 
         stored, edges, now = await self._lock_and_read(tx, agent_id, change)
         final = check_changes(change, stored, edges)
-        await self._write(tx, change, final, plan_companions(change, stored, final, now, agent_id))
+        await self._write(tx, change, final, plan_companions(change, stored, final, now, agent_id), plan_origins(change, edges))
 
         result = {
             "changeId": change_id,
@@ -336,6 +374,11 @@ class Neo4jChanges:
             "versions": {name: stored[name].version + 1 if name in stored else 1 for name in sorted(final)},
             "deleted": sorted(set(change.delete_entities)),
         }
+        # They stay as they are, also without the origin given in the change.
+        if existing := sorted({_edge(r) for r in change.create_relations} & edges.keys()):
+            result["existingRelations"] = [list(edge) for edge in existing]
+        if warnings := change_warnings(change):
+            result["warnings"] = warnings
         await (await tx.run("MATCH (c:MemoryChange {id: $id}) SET c.result = $result",
                             id=change_id, result=json.dumps(result, ensure_ascii=False))).consume()
         await (await tx.run("MATCH (c:MemoryChange) WHERE c.appliedAt < timestamp() - $keep DELETE c",
@@ -362,13 +405,13 @@ class Neo4jChanges:
             logger.warning(f"supersede_observations: guard would have blocked {sorted({*outdated, *locked})} (enforce_locks=False)")
             stored = {name: state._replace(locked_by=None) for name, state in stored.items()}
         final = check_changes(change, stored, edges)
-        await self._write(tx, change, final, plan_companions(change, stored, final, now, agent_id))
+        await self._write(tx, change, final, plan_companions(change, stored, final, now, agent_id), [])
         return [{"entityName": name, "version": stored[name].version + 1,
                  "supersededObservations": [o for o in stored[name].observations if o not in final[name]],
                  "addedObservations": [o for o in final[name] if o not in stored[name].observations]} for name in sorted(final)]
 
     async def _lock_and_read(self, tx: AsyncManagedTransaction, agent_id: Optional[str],
-                             change: ChangeSet) -> Tuple[Dict[str, StoredState], Set[Edge], int]:
+                             change: ChangeSet) -> Tuple[Dict[str, StoredState], Edges, int]:
         names = change.entity_names()
         await (await tx.run(
             f"UNWIND $names AS name MATCH (e:Memory {{name: name}}) {guards.take_write_lock('e')}", names=names)).consume()
@@ -376,10 +419,10 @@ class Neo4jChanges:
         nodes = await tx.run(
             f"""
             MATCH (e:Memory) WHERE e.name IN $names
-            RETURN e.name AS name, coalesce(e.observations, []) AS observations, coalesce(e._version, 0) AS version,
+            RETURN e.name AS name, coalesce(e.observations, []) AS observations, coalesce(e._version, 0) AS version, e.type AS type,
                    CASE WHEN NOT coalesce({guards.lock_guard_clause('e')}, false) THEN e._lock_owner END AS lockedBy
             """, names=names, agent_id=agent_id)
-        stored = {r["name"]: StoredState(r["observations"], r["version"], r["lockedBy"]) async for r in nodes}
+        stored = {r["name"]: StoredState(r["observations"], r["version"], r["lockedBy"], type=r["type"]) async for r in nodes}
         # The time of the database, taken while holding the locks: dates follow the order of the writes.
         history = await (await tx.run(
             """
@@ -397,12 +440,13 @@ class Neo4jChanges:
             """
             MATCH (e:Memory)-[r]-() WHERE e.name IN $names
             WITH DISTINCT r, startNode(r) AS s, endNode(r) AS t
-            RETURN coalesce(s.name, elementId(s)) AS source, type(r) AS kind, coalesce(t.name, elementId(t)) AS target
-            """, names=sorted({*change.delete_entities, *(r.source for r in change.delete_relations)}))
-        return stored, {(r["source"], r["kind"], r["target"]) async for r in relations}, history["now"]
+            RETURN coalesce(s.name, elementId(s)) AS source, type(r) AS kind, coalesce(t.name, elementId(t)) AS target,
+                   properties(r) AS properties
+            """, names=sorted({*change.delete_entities, *(r.source for r in [*change.create_relations, *change.delete_relations])}))
+        return stored, {(r["source"], r["kind"], r["target"]): stored_origin(r["properties"]) async for r in relations}, history["now"]
 
     async def _write(self, tx: AsyncManagedTransaction, change: ChangeSet, final: Dict[str, List[str]],
-                     companions: Companions) -> None:
+                     companions: Companions, origins: List[Dict[str, str]]) -> None:
         async def run(query: str, **parameters: Any) -> None:
             await (await tx.run(query, **parameters)).consume()
 
@@ -414,12 +458,25 @@ class Neo4jChanges:
             UNWIND $rows AS row MATCH (e:Memory {name: row.name})
             SET e.observations = row.observations, e._version = coalesce(e._version, 0) + 1
             """, rows=[{"name": name, "observations": observations} for name, observations in sorted(final.items())])
+        if change.change_types:
+            await run(
+                """
+                UNWIND $rows AS row MATCH (e:Memory {name: row.name})
+                WITH e, row, [l IN labels(e) WHERE l = e.type AND l <> 'Memory'] AS oldLabels
+                SET e.type = row.type
+                WITH e, row, oldLabels
+                CALL apoc.create.removeLabels(e, oldLabels) YIELD node
+                WITH e, row
+                CALL apoc.create.addLabels(e, [row.type]) YIELD node
+                RETURN count(node)
+                """, rows=[{"name": name, "type": new_type} for name, new_type in sorted(change.change_types.items())])
         for kind in sorted({r.relationType for r in change.create_relations}):
             await run(
                 f"""
                 UNWIND $rows AS row MATCH (s:Memory {{name: row.source}}), (t:Memory {{name: row.target}})
-                MERGE (s)-[:`{kind}`]->(t)
-                """, rows=[r.model_dump() for r in change.create_relations if r.relationType == kind])
+                MERGE (s)-[r:`{kind}`]->(t) ON CREATE SET r += row.origin
+                """, rows=[{"source": r.source, "target": r.target, "origin": origin}
+                           for r, origin in zip(change.create_relations, origins) if r.relationType == kind])
         for kind in sorted({r.relationType for r in change.delete_relations}):
             await run(
                 f"""
@@ -450,7 +507,7 @@ def register_change_tools(mcp: FastMCP, changes: Neo4jChanges, namespace_prefix:
     async def apply_changes(
         change_id: str = Field(..., min_length=1, description="Unique id you choose for this change. Repeating a call with the same id and content does not apply it twice"),
         agent_id: str = Field(..., min_length=1, description="Your own identifier. Entities locked by another agent reject the change"),
-        expected_versions: dict[str, int] = Field(default_factory=dict, description="Entity name -> version from the read this change is based on. Required for every entity whose observations change or that is deleted, optional for others"),
+        expected_versions: dict[str, int] = Field(default_factory=dict, description="Entity name -> version from the read this change is based on. Required for every entity whose observations or type change or that is deleted, optional for others"),
         create_entities: list[Entity] = Field(default_factory=list, description="New entities. Unlike in the create_entities tool, they must not exist yet"),
         add_observations: list[ObservationAddition] = Field(default_factory=list, description="Observations to add"),
         create_relations: list[Relation] = Field(default_factory=list, description="Relations to create, also to entities created in this change"),
@@ -462,6 +519,7 @@ def register_change_tools(mcp: FastMCP, changes: Neo4jChanges, namespace_prefix:
         restore_superseded: list[SupersededRestore] = Field(default_factory=list, description="Only to undo a deletion: complete superseded entries, as returned by a read"),
         move_superseded: dict[str, str] = Field(default_factory=dict, description="Deleted entity -> entity that takes over its superseded texts"),
         restore_info: list[OriginRestore] = Field(default_factory=list, description="Only to undo a deletion: date, agent and source of observations added in this change"),
+        change_types: dict[str, TypeName] = Field(default_factory=dict, description="Entity name -> its new type"),
     ) -> ToolResult:
         """Apply several changes to the knowledge graph as one unit: either all of them or none.
 
@@ -469,7 +527,7 @@ def register_change_tools(mcp: FastMCP, changes: Neo4jChanges, namespace_prefix:
         versions are always enforced here. If anything does not fit the current graph, nothing is written and
         the error lists every reason; read the entities again before the next attempt.
         An observation that is deleted from one entity and added to another with the same text keeps its
-        date and source.
+        date and source, and so does a relation (createdBy, runId, evidence) whose deleted end is replaced.
 
         Example call, merging "neo4j-db" into "Neo4j":
         {
@@ -483,7 +541,9 @@ def register_change_tools(mcp: FastMCP, changes: Neo4jChanges, namespace_prefix:
         }
 
         Returns:
-            dict: changeId, alreadyApplied, versions (new version per written entity), deleted
+            dict: changeId, alreadyApplied, versions (new version per written entity), deleted,
+                existingRelations (only if there are any: relations to create that existed, they stay unchanged),
+                warnings (only if there are any, about unusual types)
         """
         logger.info(f"MCP tool: apply_changes ({change_id}, agent={agent_id})")
         try:
@@ -492,7 +552,8 @@ def register_change_tools(mcp: FastMCP, changes: Neo4jChanges, namespace_prefix:
                 create_relations=create_relations, delete_relations=delete_relations,
                 delete_observations=delete_observations, delete_entities=delete_entities,
                 supersede_observations=supersede_observations, purge_superseded=purge_superseded,
-                restore_superseded=restore_superseded, move_superseded=move_superseded, restore_info=restore_info))
+                restore_superseded=restore_superseded, move_superseded=move_superseded, restore_info=restore_info,
+                change_types=change_types))
             return ToolResult(content=[TextContent(type="text", text=json.dumps(result, ensure_ascii=False))],
                               structured_content=result)
         except ChangeRejected as e:

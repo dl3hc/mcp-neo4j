@@ -1,9 +1,9 @@
 import logging
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Annotated, Any, Dict, List, Mapping, Optional, Set, Tuple
 
 from neo4j import AsyncDriver, RoutingControl
 from neo4j.exceptions import ClientError
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from . import guards
 from .history import ObservationInfo, OmitsUnset, SupersededObservation, describe, hashed, record_new, text_hash
@@ -14,6 +14,12 @@ from .search_ranking import WORD_HITS, best_first, fuse, words
 # Set up logging
 logger = logging.getLogger('mcp_neo4j_memory')
 logger.setLevel(logging.INFO)
+
+# Types become labels, which cannot be passed as a query parameter: this pattern is the injection guard.
+TypeName = Annotated[str, StringConstraints(min_length=1, pattern=r'^[A-Za-z_][A-Za-z0-9_]*$')]
+
+# Who created a relation, stored as its properties. Only relations created by a program carry them.
+ORIGIN_FIELDS = ("createdBy", "runId", "evidence")
 
 # Models for our knowledge graph
 class Entity(OmitsUnset):
@@ -50,7 +56,7 @@ class Entity(OmitsUnset):
         description="What the observations are based on, e.g. repo and commit, file or session. Stored with every observation that is new."
     )
 
-class Relation(BaseModel):
+class Relation(OmitsUnset):
     """Represents a relationship between two entities in the knowledge graph.
 
     Example:
@@ -60,6 +66,8 @@ class Relation(BaseModel):
         "relationType": "WORKS_AT"
     }
     """
+    omit_if_none = frozenset(ORIGIN_FIELDS)
+
     source: str = Field(
         description="Name of the source entity (must match an existing entity name exactly)",
         min_length=1,
@@ -76,6 +84,22 @@ class Relation(BaseModel):
         examples=["WORKS_AT", "LIVES_IN", "MANAGES", "COLLABORATES_WITH", "LOCATED_IN"],
         pattern=r'^[A-Za-z_][A-Za-z0-9_]*$'
     )
+    createdBy: Optional[str] = Field(
+        default=None,
+        description="Only for programs that create relations on their own: name of the program. Stored if the relation is new, an existing one stays as it is. When deleting, only a relation with the same value matches."
+    )
+    runId: Optional[str] = Field(default=None, description="Like createdBy: the run that created the relation")
+    evidence: Optional[str] = Field(default=None, description="Like createdBy: the literal text the relation is based on")
+
+    def origin(self) -> Dict[str, str]:
+        """The origin fields that are set."""
+        return stored_origin(self.__dict__)
+
+
+def stored_origin(properties: Mapping[str, Any]) -> Dict[str, str]:
+    """The origin of a relation from its properties. Anything else on it is not ours and left out."""
+    return {k: properties[k] for k in ORIGIN_FIELDS if isinstance(properties.get(k), str)}
+
 
 class StoredEntity(OmitsUnset):
     """An entity as read from the knowledge graph."""
@@ -310,7 +334,8 @@ class Neo4jMemory:
             collect(distinct {
                 source: startNode(r).name,
                 target: endNode(r).name,
-                relationType: type(r)
+                relationType: type(r),
+                properties: properties(r)
             }) as relations
         """
 
@@ -345,7 +370,8 @@ class Neo4jMemory:
             Relation(
                 source=rel['source'],
                 target=rel['target'],
-                relationType=rel['relationType']
+                relationType=rel['relationType'],
+                **stored_origin(rel.get('properties') or {})
             )
             for rel in rels if rel.get('relationType')
         ]
@@ -423,7 +449,11 @@ class Neo4jMemory:
                  [o IN entity.observations WHERE NOT o IN coalesce(e.observations, [])] AS newObs
             WITH e, entity, wasCreated, unlocked, versionOk, ownerAtCheck, expiresAtCheck, versionAtCheck,
                  gateOk, newObs,
-                 (size(coalesce(e.observations, [])) + size(newObs)) AS projectedObservationCount
+                 (size(coalesce(e.observations, [])) + size(newObs)) AS projectedObservationCount,
+                 [l IN labels(e) WHERE {gate} AND l = e.type AND NOT l IN ['Memory', entity.type]] AS oldLabels
+            CALL apoc.create.removeLabels(e, oldLabels) YIELD node
+            WITH e, entity, wasCreated, unlocked, versionOk, ownerAtCheck, expiresAtCheck, versionAtCheck,
+                 gateOk, newObs, projectedObservationCount
             FOREACH (_ IN CASE WHEN {gate} THEN [1] ELSE [] END |
               SET e.observations = coalesce(e.observations, []) + newObs,
                   e._version = coalesce(e._version, 0) + 1,
@@ -456,6 +486,9 @@ class Neo4jMemory:
             record = result.records[0]
             if record.get("wouldApply") or not self.enforce_locks:
                 applied.append(entity)
+                hint = guards.entity_type_warning(entity.type)
+                if hint:
+                    warnings.append({"entity": entity.name, "typeHint": hint})
                 hint = guards.decompose_hint(record.get("observationCount") or len(entity.observations))
                 if hint:
                     warnings.append({"entity": entity.name, "decomposeHint": hint})
@@ -511,6 +544,7 @@ class Neo4jMemory:
                  {guards.dangling_target_clause("to")} AS targetHasContent
             FOREACH (_ IN CASE WHEN targetHasContent AND {gate} THEN [1] ELSE [] END |
               MERGE (from)-[r:`{relation.relationType}`]->(to)
+              ON CREATE SET r += $origin
             )
             RETURN unlocked, targetHasContent,
                    from._lock_owner AS fromOwner, from._lock_expires_at AS fromExpiresAt,
@@ -518,7 +552,8 @@ class Neo4jMemory:
             """
             result = await self.driver.execute_query(
                 query,
-                {"relation": relation.model_dump(), "agent_id": agent_id, "enforce_locks": self.enforce_locks},
+                {"relation": relation.model_dump(), "origin": relation.origin(), "agent_id": agent_id,
+                 "enforce_locks": self.enforce_locks},
                 routing_control=RoutingControl.WRITE,
             )
             if not result.records:
@@ -710,6 +745,7 @@ class Neo4jMemory:
             MATCH (source:Memory)-[r:`{relation.relationType}`]->(target:Memory)
             WHERE source.name = relation.source
             AND target.name = relation.target
+            AND all(key IN keys($origin) WHERE properties(r)[key] = $origin[key])
             {guards.take_write_lock("source", "target")}
             WITH source, target, r,
                  ({guards.lock_guard_clause("source")} AND {guards.lock_guard_clause("target")}) AS unlocked
@@ -718,7 +754,8 @@ class Neo4jMemory:
             """
             result = await self.driver.execute_query(
                 query,
-                {"relation": relation.model_dump(), "agent_id": agent_id, "enforce_locks": self.enforce_locks},
+                {"relation": relation.model_dump(), "origin": relation.origin(), "agent_id": agent_id,
+                 "enforce_locks": self.enforce_locks},
                 routing_control=RoutingControl.WRITE,
             )
             if result.records and not result.records[0].get("unlocked") and self.enforce_locks:
@@ -852,14 +889,16 @@ class Neo4jMemory:
             WHERE source.name IN $names OR target.name IN $names
             RETURN  source.name as source,
                     target.name as target,
-                    type(r) as relationType
+                    type(r) as relationType,
+                    properties(r) as properties
             """
             result_relations = await self.driver.execute_query(query, {"names": names}, routing_control=RoutingControl.READ)
             for record in result_relations.records:
                 relations.append(Relation(
                     source=record["source"],
                     target=record["target"],
-                    relationType=record["relationType"]
+                    relationType=record["relationType"],
+                    **stored_origin(record.get("properties") or {})
                 ))
 
         logger.info(f"Found {len(entities)} entities and {len(relations)} relations")

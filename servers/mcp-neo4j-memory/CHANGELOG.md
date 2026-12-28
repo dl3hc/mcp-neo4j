@@ -9,6 +9,7 @@
 * All write tools: locks and `expectedVersion` are now checked after taking Neo4j's write lock. Before, concurrent writes with the same `expectedVersion` could all succeed, and a write could slip past a lock acquired at the same moment.
 * `search_memories`: searches that contain paths, questions or unbalanced brackets (`src/net.py: error`, `include/App/x.h`, `LQA?`, `timeout (TCP`) no longer fail or find nothing. Characters that are evidently not search syntax are taken literally, and a search that Lucene rejects is repeated as plain text.
 * `add_observations`, `delete_observations`: with `expectedVersion`, a second item for the same entity in one call was dropped but reported as applied.
+* `create_entities`: giving an existing entity another type left the label of the old type on the node.
 
 ### Changed
 * `search_memories`: returns only the 3 observations of each match that fit the query best, instead of all, and counts the others in `omittedObservations`. The new parameter `max_observations` changes the number (0 = all, as before).
@@ -17,6 +18,9 @@
 * Traversal tools return JSON instead of Python `repr` as text content.
 
 ### Added
+* Relations can carry `createdBy`, `runId` and `evidence`, so that relations created by a program can be recognised and undone by run. Existing relations are never changed, and `delete_relations` only deletes a relation whose values match the given ones.
+* `apply_changes`: `change_types` changes the type of entities, including the label. The result lists `existingRelations` and `warnings`.
+* `create_entities`: hint in `warnings` for an unusual entity type.
 * `find_similar`: entities or observations with a similar meaning to given entities, from the stored embeddings. Only offered if embeddings are switched on.
 * `search_memories` also finds similar meanings, across languages, with an embedding model inside the server. `NEO4J_MEMORY_EMBEDDING_DEVICE` selects `cpu` (default), `gpu` or `off`; `run.sh` installs the packages it needs. Without the model, searches go by words only as before, and `notice` says so.
 * Date, author and source of every new observation, returned by `find_memories_by_name` as `observationInfo`. `create_entities` and `add_observations` accept an optional `source`. Existing observations are of unknown age.

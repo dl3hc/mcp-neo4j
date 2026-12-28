@@ -12,7 +12,7 @@ from fastmcp.exceptions import ToolError
 from fastmcp.tools.tool import ToolResult
 from mcp.types import TextContent, ToolAnnotations
 
-from .neo4j_memory import truncate_observation
+from .neo4j_memory import stored_origin, truncate_observation
 
 logger = logging.getLogger('mcp_neo4j_memory')
 logger.setLevel(logging.INFO)
@@ -116,7 +116,7 @@ class Neo4jTraversal:
                }] AS nodes,
                reduce(acc = [], a IN members | acc + [
                    (a)-[r]->(b:Memory) WHERE b IN members AND (size($types) = 0 OR type(r) IN $types) |
-                   {source: a.name, target: b.name, relationType: type(r)}
+                   {source: a.name, target: b.name, relationType: type(r), properties: properties(r)}
                ]) AS relations
         """
         result = await self.driver.execute_query(
@@ -138,6 +138,12 @@ class Neo4jTraversal:
             if record is None:
                 rows.append({"seed": name, "found": False, "truncated": False, "nodes": [], "relations": []})
                 continue
+            relations = []
+            for relation in record["relations"]:
+                origin = stored_origin(relation.pop("properties", None) or {})
+                if not include_observations:
+                    origin.pop("evidence", None)
+                relations.append({**relation, **origin})
             nodes = []
             for node in record["nodes"]:
                 observations = node.pop("observations")
@@ -146,7 +152,7 @@ class Neo4jTraversal:
                 nodes.append(node)
             rows.append({
                 "seed": name, "found": True, "truncated": record["truncated"],
-                "nodes": nodes, "relations": record["relations"],
+                "nodes": nodes, "relations": relations,
             })
         return rows
 

@@ -13,6 +13,10 @@ KNOWN_RELATION_TYPES = frozenset({
     "CONNECTS_TO", "WORKS_ON", "LEADS", "PREFERS", "LOCATED_IN",
 })
 
+# Entity types in use, mirrored from neo4j-schema.md. Like the relation vocabulary only a signal, any other type is
+# still accepted.
+KNOWN_ENTITY_TYPES = frozenset({"project", "concept", "person", "preference"})
+
 # entity-model.md: "~5 obs on a node = strong signal to apply the query-independence test."
 DECOMPOSE_OBSERVATION_THRESHOLD = 5
 
@@ -53,6 +57,18 @@ def relation_type_warning(relation_type: str) -> Optional[str]:
             "add it there if it is a genuinely new relation shape"
         )
     return None
+
+
+def entity_type_warning(entity_type: str) -> Optional[str]:
+    """Warning for an entity type outside the usual ones, also if only the spelling differs. None if clean."""
+    if entity_type in KNOWN_ENTITY_TYPES:
+        return None
+    if entity_type.lower() in KNOWN_ENTITY_TYPES:
+        return f"entity type '{entity_type}' is usually written '{entity_type.lower()}'"
+    return (
+        f"'{entity_type}' is not one of the usual entity types ({', '.join(sorted(KNOWN_ENTITY_TYPES))}) - "
+        "use the closest one, or add it to neo4j-schema.md if none fits"
+    )
 
 
 def decompose_hint(observation_count: int) -> Optional[str]:
