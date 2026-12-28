@@ -199,4 +199,8 @@ def process_config(args: argparse.Namespace) -> dict[str, Union[str, int, None]]
             logger.info("Info: No lock enforcement setting provided. Defaulting to off (violations are logged only).")
             config["enforce_locks"] = False
 
+    # date, source and superseded texts of observations (default on)
+    env_value = os.getenv("NEO4J_MEMORY_OBSERVATION_HISTORY") or "true"
+    config["observation_history"] = env_value.strip().lower() in ("1", "true", "yes")
+
     return config

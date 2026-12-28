@@ -16,6 +16,7 @@ The MCP server leverages Neo4j's graph database capabilities to create an interc
 
 * `Memory` - A node representing an entity with a name, type, and observations.
 * `Relationship` - A relationship between two entities with a type.
+* `MemoryObservation` - Date, author and source of one observation, and the text of observations that have been replaced. These nodes have no relationships and are not part of searches or traversals.
 
 ### 🔍 Usage Example
 
@@ -40,21 +41,23 @@ The server offers these core tools:
 #### 🔎 Query Tools
 - `read_graph`
    - Read the entire knowledge graph
-   - No input required
+   - Input:
+     - `include_superseded` (bool, default false): Also return `superseded` and `observationInfo` per entity, see [Replacing observations](#-replacing-observations)
    - Returns: Complete graph with entities and relations
 
 - `search_memories`
    - Search for memories based on a query; returns the best matches first
    - Input:
-     - `query` (string): Search query matching names, types, observations
+     - `query` (string): Search query matching names, types, observations. Lucene syntax works (`jon*`, `"exact phrase"`, `name:Neo4j`, `-word`); paths, questions and other special characters are taken literally
      - `limit` (integer, 1-50, default 8): Maximum number of best matches to return
      - `max_observation_chars` (integer, 0-10000, default 300): Truncate each observation to this length (0 = no truncation); use `find_memories_by_name` for the full, exact observation text
    - Returns: Matching subgraph, best matches first, observations truncated
 
-- `find_nodes`
+- `find_memories_by_name`
    - Find specific nodes by name
    - Input:
      - `names` (array of strings): Entity names to retrieve
+     - `include_superseded` (bool, default false): Also return observations that have been replaced
    - Returns: Subgraph with specified nodes
 
 #### ♟️ Entity Management Tools
@@ -65,6 +68,7 @@ The server offers these core tools:
        - `name` (string): Name of the entity
        - `type` (string): Type of the entity  
        - `observations` (array of strings): Initial observations about the entity
+       - `source` (string, optional): What the observations are based on, e.g. repo and commit
    - Returns: Created entities
 
 - `delete_entities` 
@@ -95,7 +99,8 @@ The server offers these core tools:
    - Input:
      - `observations`: Array of objects with:
        - `entityName` (string): Entity to add to
-       - `contents` (array of strings): Observations to add
+       - `observations` (array of strings): Observations to add
+       - `source` (string, optional): What the observations are based on, e.g. repo and commit
    - Returns: Added observation details
 
 - `delete_observations`
@@ -105,6 +110,26 @@ The server offers these core tools:
        - `entityName` (string): Entity to delete from
        - `observations` (array of strings): Observations to remove
    - Returns: Success confirmation
+
+#### 🕰️ Replacing observations
+
+The server records when each observation was written, by whom (`agent_id`) and based on what (`source`). `find_memories_by_name` returns this as `observationInfo`: a list of `index` (position in `observations`), `createdAt`, `agent` and `source`. Observations without an entry are of unknown age.
+
+- `supersede_observations`
+   - Replace observations that are no longer current. Reads and searches then return only the new text; the old one stays available with `include_superseded`
+   - Input:
+     - `supersessions`: Array of objects with:
+       - `entityName` (string)
+       - `oldObservations` (array of strings): Exact texts that are no longer current
+       - `newObservations` (array of strings): Texts that replace them, may already exist
+       - `reason`, `source` (string, optional), `expectedVersion` (int, optional)
+   - Returns: New version, superseded and added observations per entity
+   - If an entity or an old text is not found, nothing is changed
+   - To undo it, delete the new observation and add the old one again: it gets back its original date and source
+
+`superseded` lists the replaced texts with `text`, `createdAt`, `agent`, `source`, `supersededAt`, `supersededBy` and `reason`. The server never deletes them on its own.
+
+Set `NEO4J_MEMORY_OBSERVATION_HISTORY=false` to switch all of this off. Data recorded so far is kept, but not maintained.
 
 #### 🔒 Detecting concurrent changes
 
@@ -121,8 +146,13 @@ This only blocks writes when the server runs with `NEO4J_MEMORY_ENFORCE_LOCKS=tr
      - `agent_id` (string): Your identifier
      - `expected_versions` (object): Entity name -> version. Required for every entity whose observations change or that is deleted
      - `create_entities`, `add_observations`, `create_relations`, `delete_relations`, `delete_observations`, `delete_entities`: same shapes as in the individual tools
+     - `supersede_observations`: same shape as in the individual tool, without `expectedVersion`
+     - `purge_superseded`: Array of `entityName` and `observations`, deletes superseded texts permanently
+     - `move_superseded` (object): Deleted entity -> entity that takes over its superseded texts
+     - `restore_superseded` (array of `entityName` and `superseded`), `restore_info` (array of `entityName` and `observations` with `text`, `createdAt`, `agent`, `source`): Only to undo a deletion, with the entries as returned by a read
    - Returns: New version of every written entity
-   - Locks and versions are always enforced, regardless of `NEO4J_MEMORY_ENFORCE_LOCKS`. Nothing is skipped silently: a missing entity, observation or relation, an entity to create that already exists, and an entity to delete with relations not listed in `delete_relations` all reject the whole change. The error lists every reason.
+   - Locks and versions are always enforced, regardless of `NEO4J_MEMORY_ENFORCE_LOCKS`. Nothing is skipped silently: a missing entity, observation or relation, an entity to create that already exists, and an entity to delete with relations or superseded texts that the change does not list all reject the whole change. The error lists every reason.
+   - An observation that is deleted from one entity and added to another with the same text keeps its date and source.
 
 #### 🧭 Traversal Tools
 
@@ -355,6 +385,7 @@ docker run --rm -p 8000:8000 \
 | `NEO4J_MCP_SERVER_PATH`            | `/mcp/`                                 | Path for accessing MCP server                      |
 | `NEO4J_MCP_SERVER_ALLOW_ORIGINS`   | _(empty - secure by default)_           | Comma-separated list of allowed CORS origins       |
 | `NEO4J_MCP_SERVER_ALLOWED_HOSTS`   | `localhost,127.0.0.1`                   | Comma-separated list of allowed hosts (DNS rebinding protection) |
+| `NEO4J_MEMORY_OBSERVATION_HISTORY` | `true`                                  | Record date and source of observations and keep replaced texts |
 | `NEO4J_NAMESPACE`                  | _(empty - no prefix)_                   | Namespace prefix for tool names (e.g., `myapp-read_graph`) |
 
 ### 🌐 SSE Transport for Legacy Web Access

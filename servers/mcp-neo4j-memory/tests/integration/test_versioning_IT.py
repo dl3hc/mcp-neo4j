@@ -34,7 +34,7 @@ async def driver():
     # Open the connections up front, otherwise the first writer is done before the others start.
     await asyncio.gather(*(drv.execute_query("RETURN 1") for _ in range(WRITERS)))
     yield drv
-    await drv.execute_query("MATCH (n:Memory) DETACH DELETE n")
+    await drv.execute_query("MATCH (n:Memory|MemoryObservation) DETACH DELETE n")
     await drv.close()
 
 

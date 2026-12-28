@@ -37,7 +37,7 @@ async def driver():
 
 
 async def clear(driver):
-    await driver.execute_query("MATCH (n:Memory|MemoryChange) DETACH DELETE n")
+    await driver.execute_query("MATCH (n:Memory|MemoryChange|MemoryObservation) DETACH DELETE n")
 
 
 @pytest_asyncio.fixture
@@ -130,7 +130,7 @@ async def test_own_lock_does_not_block(memory, driver):
     assert await graph(driver) == MERGED
 
 
-@pytest.mark.parametrize("step", range(1, 10))
+@pytest.mark.parametrize("step", range(1, 14))
 async def test_failure_at_any_step_leaves_nothing_behind(memory, driver, step, monkeypatch):
     before = await graph(driver)
     original = Neo4jChanges._apply

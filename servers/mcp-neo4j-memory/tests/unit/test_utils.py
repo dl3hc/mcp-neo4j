@@ -519,3 +519,10 @@ class TestNamespaceConfigProcessing:
         )
         config = process_config(args)
         assert config["namespace"] == ""
+
+@pytest.mark.parametrize("value, expected", [(None, True), ("", True), ("true", True), ("false", False), ("0", False)])
+def test_process_config_observation_history(clean_env, args_factory, monkeypatch, value, expected):
+    monkeypatch.delenv("NEO4J_MEMORY_OBSERVATION_HISTORY", raising=False)
+    if value is not None:
+        monkeypatch.setenv("NEO4J_MEMORY_OBSERVATION_HISTORY", value)
+    assert process_config(args_factory())["observation_history"] is expected

@@ -41,15 +41,21 @@ def create_mcp_server(memory: Neo4jMemory, namespace: str = "") -> FastMCP:
     mcp: FastMCP = FastMCP("mcp-neo4j-memory", stateless_http=True)
     locking = Neo4jLocking(memory.driver)
     traversal = Neo4jTraversal(memory.driver)
+    history = getattr(memory, "history", True)
+    # Without history, the tools look exactly as they did before it existed.
+    without_history = None if history else ["include_superseded"]
 
     @mcp.tool(
         name=namespace_prefix + "read_graph",
+        exclude_args=without_history,
         annotations=ToolAnnotations(title="Read Graph",
                                           readOnlyHint=True,
                                           destructiveHint=False,
                                           idempotentHint=True,
                                           openWorldHint=True))
-    async def read_graph() -> ToolResult:
+    async def read_graph(
+        include_superseded: bool = Field(default=False, description="Also return superseded observations, and date and source of all observations"),
+    ) -> ToolResult:
         """Read the entire knowledge graph with all entities and relationships.
 
         Returns the complete memory graph including all stored entities and their relationships.
@@ -71,7 +77,7 @@ def create_mcp_server(memory: Neo4jMemory, namespace: str = "") -> FastMCP:
         """
         logger.info("MCP tool: read_graph")
         try:
-            result = await memory.read_graph()
+            result = await (memory.read_graph(include_superseded=True) if include_superseded else memory.read_graph())
             return ToolResult(content=[TextContent(type="text", text=result.model_dump_json())],
                           structured_content=result)
         except Neo4jError as e:
@@ -435,16 +441,22 @@ def create_mcp_server(memory: Neo4jMemory, namespace: str = "") -> FastMCP:
 
     @mcp.tool(
         name=namespace_prefix + "find_memories_by_name",
+        exclude_args=without_history,
         annotations=ToolAnnotations(title="Find Memories by Name",
                                           readOnlyHint=True,
                                           destructiveHint=False,
                                           idempotentHint=True,
                                           openWorldHint=True))
-    async def find_memories_by_name(names: list[str] = Field(..., description="List of exact entity names to retrieve")) -> ToolResult:
+    async def find_memories_by_name(
+        names: list[str] = Field(..., description="List of exact entity names to retrieve"),
+        include_superseded: bool = Field(default=False, description="Also return observations that have been replaced, under superseded"),
+    ) -> ToolResult:
         """Find specific entities by their exact names.
 
         Retrieves entities that exactly match the provided names, along with all their
         relationships and connected entities. Use this when you know the exact entity names.
+        observationInfo gives date, author and source of the observations (by index) for which they are
+        known. An observation without an entry there is of unknown age.
 
         Returns:
             KnowledgeGraph: Subgraph containing the specified entities and their relationships
@@ -458,7 +470,8 @@ def create_mcp_server(memory: Neo4jMemory, namespace: str = "") -> FastMCP:
         """
         logger.info(f"MCP tool: find_memories_by_name ({len(names)} names)")
         try:
-            result = await memory.find_memories_by_name(names)
+            result = await (memory.find_memories_by_name(names, include_superseded=True) if include_superseded
+                            else memory.find_memories_by_name(names))
             return ToolResult(content=[TextContent(type="text", text=result.model_dump_json())],
                               structured_content=result)
         except Neo4jError as e:
@@ -468,7 +481,8 @@ def create_mcp_server(memory: Neo4jMemory, namespace: str = "") -> FastMCP:
             logger.error(f"Error finding memories by name: {e}")
             raise ToolError(f"Error finding memories by name: {e}")
 
-    register_change_tools(mcp, Neo4jChanges(memory.driver), namespace_prefix)
+    changes = Neo4jChanges(memory.driver, enforce_locks=getattr(memory, "enforce_locks", False), history=history)
+    register_change_tools(mcp, changes, namespace_prefix)
     register_lock_tools(mcp, locking, namespace_prefix)
     register_traversal_tools(mcp, traversal, namespace_prefix)
 
@@ -488,10 +502,13 @@ async def main(
     allow_origins: list[str] = [],
     allowed_hosts: list[str] = [],
     enforce_locks: bool = False,
+    observation_history: bool = True,
 ) -> None:
     logger.info(f"Starting Neo4j MCP Memory Server")
     logger.info(f"Connecting to Neo4j with DB URL: {neo4j_uri}")
     logger.info(f"Lock enforcement: {'ON' if enforce_locks else 'OFF (violations are logged only)'}")
+
+    logger.info(f"Observation history: {'ON' if observation_history else 'OFF'}")
 
     # Connect to Neo4j
     neo4j_driver = AsyncGraphDatabase.driver(
@@ -509,7 +526,7 @@ async def main(
         exit(1)
 
     # Initialize memory
-    memory = Neo4jMemory(neo4j_driver, enforce_locks=enforce_locks)
+    memory = Neo4jMemory(neo4j_driver, enforce_locks=enforce_locks, history=observation_history)
     logger.info("Neo4jMemory initialized")
 
     # Create fulltext index + the :Memory(name) uniqueness constraint and lock-expiry index

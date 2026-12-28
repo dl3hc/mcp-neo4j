@@ -21,7 +21,7 @@ async def driver():
         auth=(os.environ.get("NEO4J_USERNAME", "neo4j"), os.environ.get("NEO4J_PASSWORD", "password")),
     )
     yield drv
-    await drv.execute_query("MATCH (n) WHERE n:Memory OR n:Foreign DETACH DELETE n")
+    await drv.execute_query("MATCH (n) WHERE n:Memory OR n:MemoryObservation OR n:Foreign DETACH DELETE n")
     await drv.close()
 
 
