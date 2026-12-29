@@ -125,6 +125,8 @@ Die Arbeit macht die Dream Engine. Der Server braucht dafür nur die Erweiterung
 
 **Anlass:** 20.000 Observations oder 2 s je Aufruf von `search_memories` oder `find_similar`. Dann wird gemessen, vorher nichts gebaut. Die Dream Engine nennt beide Werte in ihrem Bericht (dort Phase 6). Heute sind es 1.608 Observations.
 
+**Stand 2026-12-29:** `find_similar` dauert auf typhon im Median 128 ms, vorher rund 560 ms. Den Unterschied macht `neo4j-rust-ext`, das die Vektoren schneller lädt. Reicht das nicht mehr, wäre der nächste kleine Schritt, Vektoren als Bytes zu speichern: lokal 60 statt 133 ms für 1.600 Vektoren.
+
 Zu prüfen sind dann:
 
 - **Vektorindex** in Neo4j. Heute wird jeder Vektor verglichen. `search_memories` bricht nach 3 s ab und sucht nur noch nach Wörtern, `find_similar` hat keine Zeitgrenze.
