@@ -1,6 +1,6 @@
 # Roadmap mcp-neo4j-memory (Fork dl3hc)
 
-Stand: 2026-12-28, geprüft gegen Commit `0a58cf3`.
+Stand: 2026-12-28, geprüft gegen Commit `0a58cf3`. Schritt 7 ergänzt am 2026-12-29.
 
 | Schritt | Stand |
 |---|---|
@@ -10,6 +10,7 @@ Stand: 2026-12-28, geprüft gegen Commit `0a58cf3`.
 | 4 Hybride Suche | ✅, Alias offen |
 | 5 Verknüpfungen und Widersprüche | ✅, Alias offen |
 | 6 Skalierung | erst bei Bedarf |
+| 7 Ideen aus agent-memory | gesammelt, noch nichts entschieden |
 
 **Ziel:** Das Memory bleibt über Jahre verlässlich. Agenten finden, was sie brauchen, und erkennen, was aktuell ist. Die Dream Engine baut auf diesen Grundlagen auf; ihre Roadmap und der Forschungsstand (`research-2026.md`) liegen in `dream_engine/docs/`.
 
@@ -130,9 +131,27 @@ Zu prüfen sind dann:
 - **Abgleich nur der Änderungen:** Nach Schreibvorgängen liest der Abgleich der Embeddings heute den ganzen Bestand.
 - **Prüfung auf ähnliche Namen** beim Anlegen: vergleicht heute mit allen Nodes.
 
+## Schritt 7: Ideen aus agent-memory
+
+[neo4j-labs/agent-memory](https://github.com/neo4j-labs/agent-memory) ist ein eigenes Memory-Projekt von Neo4j Labs und wird aktiv entwickelt. Es löst einiges, was hier fehlt. Vor jeder Umsetzung dort nachsehen: Es kann Anregungen geben für diesen Server oder für ein neues, daraus gelöstes Projekt. Ein Ersatz ist es derzeit nicht, siehe „Bewusst nicht geplant“.
+
+Verglichen wurde Version 0.9.0, nur im Code gelesen, nicht ausgeführt. Pfade gelten ab `src/neo4j_agent_memory/`.
+
+| Idee | Nutzen hier | Dort ansehen | Vorher zu klären |
+|---|---|---|---|
+| **Aliasnamen** | Ein Node wird auch unter altem oder anderem Namen gefunden | `aliases` in `graph/queries.py`, `resolution/` | Schon offen aus Schritt 4 und 5, kein zweites Vorhaben |
+| **Gültigkeitszeiträume für Fakten** | Unterscheidet, wann etwas galt, von dem Tag, an dem es notiert wurde (Schritt 2) | `valid_from`, `valid_until` und `as_of` in `memory/long_term.py` | Gibt es Fragen, die Datum und Überholtes aus Schritt 2 nicht beantworten? Kanten haben bewusst keinen Zeitraum (Schritt 5) |
+| **Lesezugriff per Cypher** | Fragen, für die kein Werkzeug passt, etwa Zählungen | `graph_query` in `mcp/_tools.py` | Schreiben sicher verhindern, auch über Prozeduren. Interne Nodes ausblenden, Ergebnis und Laufzeit begrenzen |
+| **Automatische Extraktion aus Gesprächen** | Dauerhaftes geht nicht verloren, wenn ein Agent das Schreiben vergisst | `extraction/` (spaCy, GLiNER, LLM) | Eher Aufgabe der Dream Engine als des Servers. Nur Vorschläge oder direkt schreiben? Ganze Gespräche werden weiterhin nicht gespeichert, Texte bleiben im eigenen Netz |
+| **Framework-Anbindungen** | Nutzung ohne MCP, z. B. in LangChain oder Pydantic AI | `integrations/` | Bisher kein eigener Bedarf, alle Clients sprechen MCP. Passt am ehesten zu einem eigenständigen Projekt |
+
+**Lizenz:** agent-memory steht unter Apache 2.0, dieses Repo unter MIT. Ideen sind frei, bei übernommenem Code müssen Lizenz und Hinweise mit.
+
+**Neu vergleichen**, wenn agent-memory per MCP Einträge korrigieren und löschen kann, den Inhalt statt nur des Namens von Entities durchsucht und echte Kantentypen, Pfadsuche und Schutz vor gleichzeitigem Schreiben bietet.
+
 ## Bewusst nicht geplant
 
-- **Wechsel zu Graphiti oder neo4j-agent-memory:** Sperren, `apply_changes` und Schema müssten neu gebaut werden.
+- **Wechsel zu Graphiti oder neo4j-agent-memory:** Sperren, `apply_changes` und Schema müssten neu gebaut werden. Einzelne Ideen aus agent-memory stehen in Schritt 7.
 - **Observations als eigene Nodes mit Kanten:** sauberer im Modell, würde aber jede Abfrage und alle Clients ändern.
 - **Protokollierung ganzer Gespräche.**
 
