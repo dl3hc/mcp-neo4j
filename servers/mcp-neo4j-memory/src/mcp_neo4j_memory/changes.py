@@ -29,6 +29,7 @@ from . import guards
 from .history import (UNKNOWN, Companions, ObservationPurge, ObservationSupersession, Origin, OriginRestore, Superseded,
                       SupersededRestore, companion_row, read_companions, text_hash)
 from .neo4j_memory import Entity, ObservationAddition, ObservationDeletion, Relation, TypeName, stored_origin
+from .usage_log import step
 
 logger = logging.getLogger('mcp_neo4j_memory')
 logger.setLevel(logging.INFO)
@@ -366,7 +367,8 @@ class Neo4jChanges:
 
         stored, edges, now = await self._lock_and_read(tx, agent_id, change)
         final = check_changes(change, stored, edges)
-        await self._write(tx, change, final, plan_companions(change, stored, final, now, agent_id), plan_origins(change, edges))
+        with step("write"):
+            await self._write(tx, change, final, plan_companions(change, stored, final, now, agent_id), plan_origins(change, edges))
 
         result = {
             "changeId": change_id,
@@ -405,7 +407,8 @@ class Neo4jChanges:
             logger.warning(f"supersede_observations: guard would have blocked {sorted({*outdated, *locked})} (enforce_locks=False)")
             stored = {name: state._replace(locked_by=None) for name, state in stored.items()}
         final = check_changes(change, stored, edges)
-        await self._write(tx, change, final, plan_companions(change, stored, final, now, agent_id), [])
+        with step("write"):
+            await self._write(tx, change, final, plan_companions(change, stored, final, now, agent_id), [])
         return [{"entityName": name, "version": stored[name].version + 1,
                  "supersededObservations": [o for o in stored[name].observations if o not in final[name]],
                  "addedObservations": [o for o in final[name] if o not in stored[name].observations]} for name in sorted(final)]
@@ -413,8 +416,9 @@ class Neo4jChanges:
     async def _lock_and_read(self, tx: AsyncManagedTransaction, agent_id: Optional[str],
                              change: ChangeSet) -> Tuple[Dict[str, StoredState], Edges, int]:
         names = change.entity_names()
-        await (await tx.run(
-            f"UNWIND $names AS name MATCH (e:Memory {{name: name}}) {guards.take_write_lock('e')}", names=names)).consume()
+        with step("wait for locks"):
+            await (await tx.run(
+                f"UNWIND $names AS name MATCH (e:Memory {{name: name}}) {guards.take_write_lock('e')}", names=names)).consume()
         # A separate query, so that everything is read after the last lock was taken.
         nodes = await tx.run(
             f"""

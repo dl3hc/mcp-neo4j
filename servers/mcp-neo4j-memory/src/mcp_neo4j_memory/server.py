@@ -54,8 +54,12 @@ class NoticeWrites(Middleware):
                 self.semantic.changed()
 
 
-def create_mcp_server(memory: Neo4jMemory, namespace: str = "", usage_log: Optional[UsageLog] = None) -> FastMCP:
-    """Create an MCP server instance for memory management."""
+def create_mcp_server(memory: Neo4jMemory, namespace: str = "", usage_log: Optional[UsageLog] = None,
+                      log_calls: bool = False) -> FastMCP:
+    """Create an MCP server instance for memory management.
+
+    log_calls: one line per call with its duration in the log of the server, also without a usage log.
+    """
 
     namespace_prefix = format_namespace(namespace)
     mcp: FastMCP = FastMCP("mcp-neo4j-memory", stateless_http=True)
@@ -67,7 +71,7 @@ def create_mcp_server(memory: Neo4jMemory, namespace: str = "", usage_log: Optio
     semantic = getattr(memory, "semantic", None)
     if isinstance(semantic, SemanticIndex):
         mcp.add_middleware(NoticeWrites(semantic))
-    if usage_log is not None:
+    if usage_log is not None or log_calls:
         mcp.add_middleware(LogUsage(usage_log, namespace_prefix))
 
     @mcp.tool(
@@ -582,7 +586,8 @@ async def main(
 
     # Create MCP server
     logger.info(f"Usage log: {usage_log or 'OFF'}")
-    mcp = create_mcp_server(memory, namespace, UsageLog(usage_log) if usage_log else None)
+    mcp = create_mcp_server(memory, namespace, UsageLog(usage_log) if usage_log else None,
+                            log_calls=logger.isEnabledFor(logging.INFO))
     logger.info("MCP server created")
 
     # Loads the model and computes missing vectors while the server already answers

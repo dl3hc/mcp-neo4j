@@ -8,6 +8,23 @@ from .embeddings import DEVICES
 logger = logging.getLogger("mcp_neo4j_memory")
 logger.setLevel(logging.INFO)
 
+LOG_LEVELS = ("debug", "info", "warning", "error")
+
+
+def setup_logging() -> None:
+    """Write the log of the server to stderr, from the level in NEO4J_MEMORY_LOG_LEVEL on (default warning)."""
+    level = (os.getenv("NEO4J_MEMORY_LOG_LEVEL") or "warning").strip().lower()
+    known = level in LOG_LEVELS
+    logger.setLevel((level if known else "warning").upper())
+    if not logger.handlers:
+        handler = logging.StreamHandler()
+        handler.setFormatter(logging.Formatter("%(levelname)s: %(message)s"))
+        logger.addHandler(handler)
+        logger.propagate = False
+    if not known:
+        logger.warning(f"NEO4J_MEMORY_LOG_LEVEL is '{level}', expected one of {', '.join(LOG_LEVELS)}. Using warning.")
+
+
 def format_namespace(namespace: str) -> str:
     """Format namespace by ensuring it ends with a hyphen if not empty."""
     if namespace:
@@ -212,7 +229,7 @@ def process_config(args: argparse.Namespace) -> dict[str, Union[str, int, None]]
         device = "cpu"
     config["embedding_device"] = device
 
-    # file for the log of searches and lookups (default: none)
+    # file for the log of all calls (default: none)
     config["usage_log"] = (os.getenv("NEO4J_MEMORY_USAGE_LOG") or "").strip()
 
     return config

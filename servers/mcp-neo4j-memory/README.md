@@ -170,21 +170,38 @@ Vectors are stored in `:MemoryEmbedding` nodes without relations. Deleting them 
 
 #### 📈 Measuring whether agents find what they need
 
-Set `NEO4J_MEMORY_USAGE_LOG` to a file, and the server appends one JSON line for every call of `search_memories`, `find_memories_by_name`, `get_neighbors`, `find_path` and `find_similar`. It is off by default.
+Set `NEO4J_MEMORY_USAGE_LOG` to a file, and the server appends one JSON line for every call, reads and writes. It is off by default. To only watch what happens right now, see [Watching the server](#-watching-the-server).
 
 ```json
-{"time": "2026-12-28T17:49:07.456Z", "client": "claude-code/2.1.356 (sdk-cli)", "tool": "search_memories", "args": {"query": "When is the shop closed that repairs my bike?"}, "ms": 49, "hitCount": 2, "hits": ["Miller's Workshop", "Bike"], "scoreBy": "meaning", "scores": [0.95, 0.899]}
+{"time": "2026-12-28T17:49:07.456Z", "client": "claude-code/2.1.356 (sdk-cli)", "tool": "search_memories", "args": {"query": "When is the shop closed that repairs my bike?"}, "ms": 49, "hitCount": 2, "hits": ["Miller's Workshop", "Bike"], "scoreBy": "meaning", "scores": [0.95, 0.899], "steps": {"words": 6, "embed": 28, "compare": 7, "load": 6}}
+{"time": "2026-12-28T17:50:11.020Z", "client": "claude-code/2.1.356 (sdk-cli)", "tool": "add_observations", "args": {"agent_id": "agent-a"}, "ms": 12, "changes": {"add_observations": 2}, "entities": ["Bike"]}
 ```
 
 | Field | Meaning |
 |---|---|
 | `client` | Program that called: its `User-Agent` over HTTP, otherwise the name it introduced itself with |
-| `args` | Inputs, texts cut to 500 characters and lists to 50 entries |
-| `hits`, `hitCount` | Names of the entities found (at most 50) and their full number |
+| `args` | Inputs, texts cut to 500 characters and lists to 50 entries. Of a write only `agent_id` and `change_id` |
+| `ms`, `steps` | Duration of the call in the server and of its parts, see below |
+| `hits`, `hitCount` | Names of the entities found (at most 50) and their full number. Only the number for `read_graph` and `get_map` |
+| `changes`, `entities` | Only writes: how much was to be changed per kind of change (entities, relations or texts), and the names of the entities concerned. With an `error`, not all of it was written |
+| `refused` | Only `acquire_lock`, `release_lock`: entities for which it failed |
 | `missing` | Names asked for that do not exist (for `find_similar` also those without vectors yet) |
 | `scores`, `scoreBy` | Only `search_memories`, per hit. `meaning`: similarity of its best observation, up to 1. `words`: score of the fulltext index, only comparable within one search |
 | `wordsOnly` | The embeddings were not available |
 | `error` | Type and code of the error, without its message |
+
+| Step | Tools | Meaning |
+|---|---|---|
+| `words` | `search_memories` | Fulltext index |
+| `embed` | `search_memories` | The model turns the search into a vector |
+| `compare` | `search_memories`, `find_similar` | Comparing the vectors |
+| `load` | `search_memories` | Loading the hits with their relations |
+| `words and load` | `search_memories` | Fulltext index and loading the hits in one query, if meaning plays no part |
+| `load vectors`, `relations` | `find_similar` | Reading all vectors, and which hits are already related |
+| `write`, `duplicates` | `create_entities` | Writing, and looking for entities with a similar name |
+| `wait for locks`, `write` | `apply_changes`, `supersede_observations` | Waiting for other writes to the same entities, and writing |
+
+The other tools are a single query. What `ms` has in excess of the steps is the rest: checks, reading before a write, the commit, building the answer.
 
 - **Private:** Texts of observations are never logged, but searches are, word for word. An agent that searches for a sentence it is about to store thereby logs it. The file is created readable for its owner only.
 - **Never in the way:** A separate thread writes the file. If that fails, the server logs one warning and answers as usual.
@@ -200,9 +217,10 @@ For a summary, run this in the folder of the server:
 It counts per client what became of the searches, and lists the last 20 of them (invented example, times in UTC):
 
 ```text
-claude-code: 8 calls in 4 groups, 2027-01-04 to 2027-01-05
+claude-code: 8 calls, lookups in 4 groups, 2027-01-04 to 2027-01-05
   find_memories_by_name: 3, 0 errors, 1 asked for unknown names, median 29 ms, max 31 ms
   search_memories: 5, 0 errors, 0 asked for unknown names, median 55 ms, max 61 ms
+    median of the steps: words 7 ms, embed 31 ms, compare 8 ms, load 7 ms
   searches: 2 opened (40%), 1 left (20%), 1 again (20%), 1 nothing (20%), 0 error (0%)
   first opened hit: on average at place 1.0
     2027-01-04T09:10 opened  "Wann hat die Fahrradwerkstatt zu?" -> Werkstatt Huber
@@ -216,7 +234,7 @@ claude-code: 8 calls in 4 groups, 2027-01-04 to 2027-01-05
 |---|---|
 | `opened` | A hit was asked for by name afterwards: found |
 | `left` | Neither opened nor searched again. The answer of the search was enough, or was no help |
-| `again` | The next call was another search: the same question in other words, or a new one |
+| `again` | The next lookup was another search: the same question in other words, or a new one |
 | `nothing`, `error` | No hit, or no answer |
 
 What to look at:
@@ -227,6 +245,23 @@ What to look at:
 - **Errors:** `grep '"error"' FILE` shows their type and time, the log of the server at that time shows the details.
 
 The server cannot tell sessions apart, over HTTP every request stands alone. Calls of a client belong together until it pauses for more than 10 minutes (`--gap`). Agents that work at the same time with the same program are mixed, so compare the numbers over weeks and do not rely on a single one.
+
+#### 👀 Watching the server
+
+`NEO4J_MEMORY_LOG_LEVEL` sets what the server writes to its log (stderr, with systemd: `journalctl -u mcp-neo4j-memory -f`).
+
+| Value | Content |
+|---|---|
+| `warning` (default), `error` | Only problems |
+| `info` | Also the start of the server, every call, and one line with its duration when it is done |
+| `debug` | Also the whole entry of the usage log for every call |
+
+```text
+INFO: search_memories: 49 ms (words 6, embed 28, compare 7, load 6), 2 hits
+INFO: add_observations: 12 ms, add_observations 2
+```
+
+From `info` on, the log contains searches word for word and names of entities, but no observations, except where an error message of Neo4j quotes them.
 
 #### 🔒 Detecting concurrent changes
 
@@ -497,7 +532,8 @@ docker run --rm -p 8000:8000 \
 | `NEO4J_MCP_SERVER_ALLOWED_HOSTS`   | `localhost,127.0.0.1`                   | Comma-separated list of allowed hosts (DNS rebinding protection) |
 | `NEO4J_MEMORY_OBSERVATION_HISTORY` | `true`                                  | Record date and source of observations and keep replaced texts |
 | `NEO4J_MEMORY_EMBEDDING_DEVICE`    | `cpu`                                   | Where the embedding model for `search_memories` runs: `cpu`, `gpu` or `off` |
-| `NEO4J_MEMORY_USAGE_LOG`           | _(empty - off)_                         | File for the log of searches and lookups, see [Measuring whether agents find what they need](#-measuring-whether-agents-find-what-they-need) |
+| `NEO4J_MEMORY_LOG_LEVEL`           | `warning`                               | Log of the server: `debug`, `info`, `warning` or `error`, see [Watching the server](#-watching-the-server) |
+| `NEO4J_MEMORY_USAGE_LOG`           | _(empty - off)_                         | File for the log of all calls, see [Measuring whether agents find what they need](#-measuring-whether-agents-find-what-they-need) |
 | `NEO4J_NAMESPACE`                  | _(empty - no prefix)_                   | Namespace prefix for tool names (e.g., `myapp-read_graph`) |
 
 ### 🌐 SSE Transport for Legacy Web Access

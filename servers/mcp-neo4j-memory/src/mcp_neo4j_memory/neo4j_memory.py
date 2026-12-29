@@ -10,7 +10,7 @@ from .history import ObservationInfo, OmitsUnset, SupersededObservation, describ
 from .embeddings import SemanticIndex
 from .search_query import lucene_query, plain_query, search_terms, uses_syntax
 from .search_ranking import WORD_HITS, best_first, fuse, words
-from .usage_log import note
+from .usage_log import note, step
 
 # Set up logging
 logger = logging.getLogger('mcp_neo4j_memory')
@@ -377,8 +377,7 @@ class Neo4jMemory:
             for rel in rels if rel.get('relationType')
         ]
 
-        logger.debug(f"Loaded entities: {entities}")
-        logger.debug(f"Loaded relations: {relations}")
+        logger.debug(f"Loaded {len(entities)} entities and {len(relations)} relations")
 
         return KnowledgeGraph(entities=entities, relations=relations)
 
@@ -471,19 +470,20 @@ class Neo4jMemory:
                    CASE WHEN NOT unlocked THEN expiresAtCheck END AS blockedUntil,
                    CASE WHEN NOT versionOk THEN versionAtCheck END AS currentVersion
             """
-            result = await self.driver.execute_query(
-                query,
-                {
-                    "entity": entity.model_dump(exclude={"expectedVersion", "source"}),
-                    "texts": hashed(entity.observations),
-                    "source": entity.source,
-                    "history": self.history,
-                    "agent_id": agent_id,
-                    "expected_version": entity.expectedVersion,
-                    "enforce_locks": self.enforce_locks,
-                },
-                routing_control=RoutingControl.WRITE,
-            )
+            with step("write"):
+                result = await self.driver.execute_query(
+                    query,
+                    {
+                        "entity": entity.model_dump(exclude={"expectedVersion", "source"}),
+                        "texts": hashed(entity.observations),
+                        "source": entity.source,
+                        "history": self.history,
+                        "agent_id": agent_id,
+                        "expected_version": entity.expectedVersion,
+                        "enforce_locks": self.enforce_locks,
+                    },
+                    routing_control=RoutingControl.WRITE,
+                )
             record = result.records[0]
             if record.get("wouldApply") or not self.enforce_locks:
                 applied.append(entity)
@@ -494,7 +494,8 @@ class Neo4jMemory:
                 if hint:
                     warnings.append({"entity": entity.name, "sizeHint": hint})
                 if record.get("wasCreated"):
-                    dupes = await self._find_fuzzy_duplicates(entity.name)
+                    with step("duplicates"):
+                        dupes = await self._find_fuzzy_duplicates(entity.name)
                     hint = guards.dedup_hint(dupes)
                     if hint:
                         warnings.append({"entity": entity.name, "dedupHint": hint})
@@ -794,7 +795,8 @@ class Neo4jMemory:
         # Whoever uses search syntax gets exactly what it says.
         single = len(query.split()) == 1
         if self.semantic is not None and self.semantic.installed and not uses_syntax(query):
-            words_hits = await self._names_by_words(query, max(limit, WORD_HITS))
+            with step("words"):
+                words_hits = await self._names_by_words(query, max(limit, WORD_HITS))
             if not (single and words_hits):
                 similar = await self.semantic.similar(query)
                 if similar is None:
@@ -806,10 +808,12 @@ class Neo4jMemory:
                     ranking = list(dict.fromkeys(exact + ranking))[:limit]
 
         if ranking is None:
-            result = await self._fulltext(HITS_BY_WORDS + RETURN_HITS, query, limit)
+            with step("words and load"):
+                result = await self._fulltext(HITS_BY_WORDS + RETURN_HITS, query, limit)
         else:
-            result = await self.driver.execute_query(HITS_BY_NAME + RETURN_HITS, {"names": ranking},
-                                                     routing_control=RoutingControl.READ)
+            with step("load"):
+                result = await self.driver.execute_query(HITS_BY_NAME + RETURN_HITS, {"names": ranking},
+                                                         routing_control=RoutingControl.READ)
 
         if notice:
             note(wordsOnly=True)

@@ -6,6 +6,7 @@ Needs a real Neo4j with APOC: either Docker (testcontainers) or NEO4J_TEST_URI, 
 import asyncio
 import json
 import os
+import uuid
 
 import aiohttp
 import pytest
@@ -75,7 +76,7 @@ async def test_every_tool(memory, tmp_path):
     log.flush()
     text = log.path.read_text(encoding="utf-8")
     assert SECRET not in text
-    meaning, word, lookup, neighbors, path, no_path, similar, failed = [json.loads(line) for line in text.splitlines()]
+    meaning, word, lookup, neighbors, path, no_path, similar, failed, graph = [json.loads(line) for line in text.splitlines()]
 
     assert meaning["hits"][0] == "Garage" and meaning["scoreBy"] == "meaning" and len(meaning["scores"]) == 3
     assert meaning["scores"][0] == max(meaning["scores"]) <= 1
@@ -85,7 +86,35 @@ async def test_every_tool(memory, tmp_path):
     assert path["hits"] == ["Garage", "Climate"] and "missing" not in path
     assert no_path["hits"] == [] and no_path["missing"] == ["Nobody"]
     assert sorted(similar["hits"]) == ["Bakery", "Climate"] and similar["missing"] == ["Nobody"]
+    assert graph["tool"] == "read_graph" and graph["hitCount"] == 3 and "hits" not in graph
+    assert set(meaning["steps"]) == {"words", "embed", "compare", "load"} and set(similar["steps"]) == {
+        "load vectors", "compare", "relations"}
     assert failed["error"] == "ValueError" and "hits" not in failed
+
+
+async def test_writes(memory, tmp_path):
+    log = UsageLog(str(tmp_path / "usage.jsonl"))
+    text = f"{SECRET} opens at eight"
+    change_id = str(uuid.uuid4())       # the server remembers it, also for the next run
+    async with Client(create_mcp_server(memory, usage_log=log)) as client:
+        await client.call_tool("create_entities", {"entities": [{"name": "Shop", "type": "concept", "observations": [text]}]})
+        await client.call_tool("supersede_observations", {"supersessions": [
+            {"entityName": "Shop", "oldObservations": [text], "newObservations": [text + " thirty"]}]})
+        await client.call_tool("apply_changes", {
+            "change_id": change_id, "agent_id": "me", "expected_versions": {"Shop": 2},
+            "delete_observations": [{"entityName": "Shop", "observations": [text + " thirty"]}],
+            "create_relations": [{"source": "Shop", "target": "Bakery", "relationType": "PART_OF"}]})
+        await client.call_tool("acquire_lock", {"entity_names": ["Shop"], "agent_id": "me"})
+        await client.call_tool("acquire_lock", {"entity_names": ["Shop", "Bakery"], "agent_id": "you"})
+    log.flush()
+    content = log.path.read_text(encoding="utf-8")
+    assert SECRET not in content
+    create, supersede, apply, lock, refused = [json.loads(line) for line in content.splitlines()]
+    assert create["changes"] == {"create_entities": 1} and set(create["steps"]) == {"write", "duplicates"}
+    assert supersede["changes"] == {"supersede_observations": 1} and set(supersede["steps"]) == {"wait for locks", "write"}
+    assert apply["changes"] == {"create_relations": 1, "delete_observations": 1} and apply["args"]["change_id"] == change_id
+    assert apply["entities"] == ["Shop", "Bakery"] and set(apply["steps"]) == {"wait for locks", "write"}
+    assert "refused" not in lock and refused["refused"] == ["Shop"]
 
 
 async def test_search_by_words_only_is_marked(memory, tmp_path):
