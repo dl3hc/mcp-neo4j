@@ -17,6 +17,7 @@ from mcp.types import TextContent, ToolAnnotations
 
 from .embeddings import SemanticIndex
 from .neo4j_memory import truncate_observation
+from .usage_log import step
 
 logger = logging.getLogger("mcp_neo4j_memory")
 
@@ -75,11 +76,14 @@ def compare(vectors: Dict[Key, List[float]], names: List[str], level: Level, lim
 
 async def find(semantic: SemanticIndex, names: List[str], level: Level, limit: int, min_score: float,
                max_observation_chars: int) -> Dict[str, Any]:
-    vectors = await semantic.current_vectors()
-    found = await asyncio.to_thread(compare, vectors, names, level, limit, min_score)
-    related = await semantic.driver.execute_query(
-        "MATCH (a:Memory)--(b:Memory) WHERE a.name IN $names RETURN DISTINCT a.name AS a, b.name AS b",
-        {"names": names}, routing_control=RoutingControl.READ)
+    with step("load vectors"):
+        vectors = await semantic.current_vectors()
+    with step("compare"):
+        found = await asyncio.to_thread(compare, vectors, names, level, limit, min_score)
+    with step("relations"):
+        related = await semantic.driver.execute_query(
+            "MATCH (a:Memory)--(b:Memory) WHERE a.name IN $names RETURN DISTINCT a.name AS a, b.name AS b",
+            {"names": names}, routing_control=RoutingControl.READ)
     connected = {(r["a"], r["b"]) for r in related.records}
     for name, hits in found.items():
         for hit in hits:

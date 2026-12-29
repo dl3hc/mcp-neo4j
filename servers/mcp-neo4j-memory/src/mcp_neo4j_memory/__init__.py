@@ -3,7 +3,7 @@ import asyncio
 import argparse
 import logging
 
-from .utils import process_config
+from .utils import process_config, setup_logging
 
 logger = logging.getLogger("mcp_neo4j_memory")
 logger.setLevel(logging.INFO)
@@ -26,6 +26,7 @@ def main():
 
     args = parser.parse_args()
 
+    setup_logging()
     config = process_config(args)
     asyncio.run(server.main(**config))
 

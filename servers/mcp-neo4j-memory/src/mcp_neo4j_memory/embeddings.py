@@ -11,11 +11,13 @@ model or vectors are missing, searches go by words only.
 import asyncio
 import logging
 import os
+import time
 from typing import Any, Callable, Dict, List, Optional, Protocol, Tuple
 
 from neo4j import AsyncDriver, RoutingControl
 
 from .history import text_hash
+from .usage_log import step
 
 logger = logging.getLogger("mcp_neo4j_memory")
 
@@ -133,6 +135,7 @@ class SemanticIndex:
 
     async def sync(self) -> Tuple[int, int]:
         """Compute what is missing, delete what belongs to no observation or another model. Returns both numbers."""
+        started = time.perf_counter()
         model = self._embedder
         await self.driver.execute_query(
             "CREATE CONSTRAINT memory_embedding_unique IF NOT EXISTS FOR (v:MemoryEmbedding) REQUIRE (v.owner, v.textHash) IS UNIQUE",
@@ -167,7 +170,7 @@ class SemanticIndex:
                 "SET v.model = $model, v.vector = row.vector",
                 {"rows": rows, "model": model.name}, routing_control=RoutingControl.WRITE)
         if missing or stale:
-            logger.info(f"Embeddings: {len(missing)} computed, {len(stale)} deleted")
+            logger.info(f"Embeddings: {len(missing)} computed, {len(stale)} deleted in {time.perf_counter() - started:.1f} s")
         return len(missing), len(stale)
 
     async def similar(self, query: str) -> Optional[Dict[str, Dict[str, float]]]:
@@ -184,14 +187,16 @@ class SemanticIndex:
             return None
 
     async def _similar(self, query: str) -> Dict[str, Dict[str, float]]:
-        vector = (await asyncio.to_thread(self._embedder.encode, [query]))[0]
-        result = await self.driver.execute_query(
-            """
-            MATCH (v:MemoryEmbedding { model: $model })
-            WHERE EXISTS { (:Memory { name: v.owner }) }
-            RETURN v.owner AS owner, v.textHash AS hash, vector.similarity.cosine(v.vector, $vector) AS score
-            """,
-            {"model": self._embedder.name, "vector": vector}, routing_control=RoutingControl.READ)
+        with step("embed"):
+            vector = (await asyncio.to_thread(self._embedder.encode, [query]))[0]
+        with step("compare"):
+            result = await self.driver.execute_query(
+                """
+                MATCH (v:MemoryEmbedding { model: $model })
+                WHERE EXISTS { (:Memory { name: v.owner }) }
+                RETURN v.owner AS owner, v.textHash AS hash, vector.similarity.cosine(v.vector, $vector) AS score
+                """,
+                {"model": self._embedder.name, "vector": vector}, routing_control=RoutingControl.READ)
         scores: Dict[str, Dict[str, float]] = {}
         for owner, hash_, score in result.records:
             scores.setdefault(owner, {})[hash_] = score

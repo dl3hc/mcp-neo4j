@@ -11,6 +11,8 @@ from datetime import datetime
 from statistics import median
 from typing import Any, Dict, Iterable, Iterator, List
 
+from .usage_log import LOOKUPS
+
 ASKS_FOR_NAMES = ("names", "from_entity", "to_entity")
 
 
@@ -69,17 +71,29 @@ def judge(group: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
 def report(entries: Iterable[Dict[str, Any]], gap_minutes: float = 10, show: int = 0) -> str:
     out: List[str] = []
-    for client, parts in sorted(groups(entries, gap_minutes).items()):
-        calls = [entry for group in parts for entry in group]
+    entries = list(entries)
+    # Only lookups tell what became of a search. A write in between neither answers nor repeats it.
+    lookups = groups((entry for entry in entries if entry["tool"] in LOOKUPS), gap_minutes)
+    by_client: Dict[str, List[Dict[str, Any]]] = {}
+    for entry in sorted(entries, key=lambda e: e["at"]):
+        by_client.setdefault(client_of(entry), []).append(entry)
+    for client, calls in sorted(by_client.items()):
+        parts = lookups.get(client, [])
         searches = [search for group in parts for search in judge(group)]
-        out += [f"{client}: {len(calls)} calls in {len(parts)} groups, "
+        out += [f"{client}: {len(calls)} calls, lookups in {len(parts)} groups, "
                 f"{calls[0]['time'][:10]} to {calls[-1]['time'][:10]}"]
         for tool in sorted({entry["tool"] for entry in calls}):
             of_tool = [entry for entry in calls if entry["tool"] == tool]
             times = [entry.get("ms", 0) for entry in of_tool]
             out.append(f"  {tool}: {len(of_tool)}, {sum('error' in e for e in of_tool)} errors, "
-                       f"{sum('missing' in e for e in of_tool)} asked for unknown names, "
+                       + (f"{sum('missing' in e for e in of_tool)} asked for unknown names, " if tool in LOOKUPS else "") +
                        f"median {median(times):.0f} ms, max {max(times)} ms")
+            steps: Dict[str, List[float]] = {}
+            for entry in of_tool:
+                for name, ms in (entry.get("steps") or {}).items():
+                    steps.setdefault(name, []).append(ms)
+            if steps:
+                out.append("    median of the steps: " + ", ".join(f"{name} {median(ms):.0f} ms" for name, ms in steps.items()))
         if searches:
             counts = {o: sum(s["outcome"] == o for s in searches) for o in ("opened", "left", "again", "nothing", "error")}
             ranks = [s["entry"]["hits"].index(name) + 1 for s in searches for name in s["opened"][:1]]

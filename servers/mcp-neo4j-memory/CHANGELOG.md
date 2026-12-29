@@ -19,7 +19,8 @@
 * Traversal tools return JSON instead of Python `repr` as text content.
 
 ### Added
-* `NEO4J_MEMORY_USAGE_LOG`: log of searches and lookups as JSON lines, without the text of observations, off by default. `python -m mcp_neo4j_memory.usage_report` summarizes it.
+* `NEO4J_MEMORY_LOG_LEVEL`: `debug`, `info`, `warning` (default) or `error`. Messages below warning were never printed before. From `info` on, there is one line per call with its duration and that of its steps.
+* `NEO4J_MEMORY_USAGE_LOG`: log of all calls with the duration of their steps as JSON lines, without the text of observations, off by default. `python -m mcp_neo4j_memory.usage_report` summarizes it.
 * Relations can carry `createdBy`, `runId` and `evidence`, so that relations created by a program can be recognised and undone by run. Existing relations are never changed, and `delete_relations` only deletes a relation whose values match the given ones.
 * `apply_changes`: `change_types` changes the type of entities, including the label. The result lists `existingRelations` and `warnings`.
 * `create_entities`: hint in `warnings` for an unusual entity type.

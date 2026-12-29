@@ -32,6 +32,7 @@ Stand: 2026-12-28, geprüft gegen Commit `0a58cf3`.
 **Umgesetzt (2026-12-28).** Beschreibung in der README unter „Measuring whether agents find what they need“.
 
 - ✅ **Protokoll:** `NEO4J_MEMORY_USAGE_LOG=<Datei>`, leer bedeutet aus. Eine JSON-Zeile je Aufruf mit Zeit, Client, Werkzeug, Eingaben, Namen und Punktzahl der Treffer, Dauer und Fehler. Keine Observation-Texte, deshalb von Fehlern nur Typ und Code. Einträge werden nach 90 Tagen gelöscht.
+- ✅ **Schreibzugriffe und Schritte:** Das Protokoll enthält alle Aufrufe, von Schreibzugriffen nur Namen und Anzahl, dazu die Dauer der Schritte (z. B. Wortsuche, Embedding, Vergleich, Laden). In die Trefferquote gehen Schreibzugriffe nicht ein. `NEO4J_MEMORY_LOG_LEVEL=info` zeigt dasselbe als kurze Zeile im Server-Log.
 - ✅ **Auswertung:** `python -m mcp_neo4j_memory.usage_report <Datei>` zählt je Client, was aus den Suchen wurde.
 - ✅ **Sonderzeichen:** Scheitert eine Anfrage an der Suchsyntax, wird sie als einfacher Text wiederholt.
 - **Geklärt, Sitzung:** Es gibt keine stabile Kennung. Mit `stateless_http=True` vergibt der Server keine `mcp-session-id` und vergisst nach dem `initialize`, wer sich vorgestellt hat. Die Auswertung gruppiert je Client nach zeitlichem Abstand (10 Minuten, einstellbar). Im Protokoll steht keine Gruppe, damit sich der Abstand nachträglich ändern lässt.
