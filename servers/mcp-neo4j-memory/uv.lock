@@ -777,6 +777,7 @@ source = { editable = "." }
 dependencies = [
     { name = "fastmcp" },
     { name = "neo4j" },
+    { name = "neo4j-rust-ext" },
     { name = "pydantic" },
     { name = "starlette" },
 ]
@@ -816,6 +817,7 @@ requires-dist = [
     { name = "huggingface-hub", marker = "extra == 'cpu'", specifier = ">=0.25" },
     { name = "huggingface-hub", marker = "extra == 'gpu'", specifier = ">=0.25" },
     { name = "neo4j", specifier = ">=5.26.0" },
+    { name = "neo4j-rust-ext", specifier = ">=5.26.0" },
     { name = "numpy", marker = "extra == 'cpu'", specifier = ">=1.26" },
     { name = "numpy", marker = "extra == 'gpu'", specifier = ">=1.26" },
     { name = "onnxruntime", marker = "extra == 'cpu'", specifier = ">=1.20" },
@@ -958,14 +960,61 @@ wheels = [
 
 [[package]]
 name = "neo4j"
-version = "5.26.0"
+version = "5.28.8"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pytz" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/c5/62/7a6d0b90da5fb2a68c61996baeade66ff030b3f1036263e649a50e80e9d0/neo4j-5.26.0.tar.gz", hash = "sha256:51b25ba127b7b9fdae1ddf48ae697ddfab331e60f4b6d8488d1fc1f74ec60dcc", size = 224127, upload-time = "2024-11-01T13:15:19.504Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/5d/e2/62b2ced8591abf5aabb4bce6160dacb75e53992875ee6aec03fb5ea2dc0d/neo4j-5.28.8.tar.gz", hash = "sha256:b2531e5fb618bd1b0f5f3d62b5f9be480a66969396f82c41caaf2f3539f7e72c", size = 234107, upload-time = "2026-10-15T11:02:32.284Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/58/a8/e8bafaaf3a2fa2391c8c86ab4e8dec2aff3f2fd35b773476580ccca26e4c/neo4j-5.26.0-py3-none-any.whl", hash = "sha256:511a6a9468ca89b521bf686f885a2070acc462b1d09821d43710bd477acdf11e", size = 302024, upload-time = "2024-11-01T13:15:15.631Z" },
+    { url = "https://files.pythonhosted.org/packages/34/5b/c3a3fc2604cd578c27f8d36de7973093ebc7c148f749be9db067dd63a00a/neo4j-5.28.8-py3-none-any.whl", hash = "sha256:f8ecdad94be88f0f7a766a284a9a7023db9e7bd92d1b0a4fe6d6e191feb97f91", size = 314703, upload-time = "2026-10-15T11:02:29.605Z" },
+]
+
+[[package]]
+name = "neo4j-rust-ext"
+version = "5.28.8.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "neo4j" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/bd/02/fb5c5e7151beb16724f9ee485e0b79c51bd30f414fa6a446e2122de1414c/neo4j_rust_ext-5.28.8.0.tar.gz", hash = "sha256:863fc89133b748b4a72ae5788669acbf41f38ee81761fe864339ec74fed71930", size = 20139, upload-time = "2026-10-15T14:49:27.268Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/3d/b6/908aefc01348ab23b3e5b926d7d1d1ff22ad94116589936f95bf029255f2/neo4j_rust_ext-5.28.8.0-cp310-cp310-macosx_10_12_x86_64.whl", hash = "sha256:0415cd5df74531e4204c6d6fe5268360e0d1830b5417750663f2de097b2df998", size = 698373, upload-time = "2026-10-15T14:48:00.469Z" },
+    { url = "https://files.pythonhosted.org/packages/01/80/b30f490f32a3aef9777722950a9641e67cf34a9c3ddd40fe57086a3ee794/neo4j_rust_ext-5.28.8.0-cp310-cp310-macosx_11_0_arm64.whl", hash = "sha256:d6df265cfb56f242a355b38b2ae32f6395e8846ee08b4a0b204f36fff6ff36ed", size = 709153, upload-time = "2026-10-15T14:48:02.257Z" },
+    { url = "https://files.pythonhosted.org/packages/c6/36/2f4cc11a43eb5afe955a07ab5afa3320df6b3652848745fd557aa46aa65d/neo4j_rust_ext-5.28.8.0-cp310-cp310-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:c9eecfe2ee7b9a6711e700060d69d205656b1604e7fc34f238bbc7b21bab3639", size = 302926, upload-time = "2026-10-15T14:48:03.482Z" },
+    { url = "https://files.pythonhosted.org/packages/4d/9d/a4682e2666c2c2fbdcdd3a88aca3810114fc486d1bfe06f0610e6ebc8d7a/neo4j_rust_ext-5.28.8.0-cp310-cp310-manylinux_2_17_armv7l.manylinux2014_armv7l.whl", hash = "sha256:70650b884059e49d90a4be88c90a66109dacdbe809ceb1987d404393001137fa", size = 305040, upload-time = "2026-10-15T14:48:04.55Z" },
+    { url = "https://files.pythonhosted.org/packages/99/4d/1f29077ded2c3ff44b18cbf421c0035d53f613f2761ac0dc553f8e46ec1f/neo4j_rust_ext-5.28.8.0-cp310-cp310-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:468a5c3d364603399b36f7991d7cf9af5d6ffdb76655110b0c92e7106a017907", size = 301191, upload-time = "2026-10-15T14:48:05.677Z" },
+    { url = "https://files.pythonhosted.org/packages/e5/5c/3df9100d53705534276e42db2d3023d66f9dce7be7fb3b922f37ca792dfc/neo4j_rust_ext-5.28.8.0-cp310-cp310-musllinux_1_2_x86_64.whl", hash = "sha256:af91a19c9c94449c1982aab9bebf44f9479d94724fa07e195d40337724865b32", size = 509994, upload-time = "2026-10-15T14:48:07.132Z" },
+    { url = "https://files.pythonhosted.org/packages/7d/67/f020cb0d592d7005474e7b6115e1243a59649af4a1762ded308106fc1796/neo4j_rust_ext-5.28.8.0-cp310-cp310-win32.whl", hash = "sha256:fd8c357cc292d699e076f0805b97042b65efed14ff786b64fc754c4c7f8de716", size = 741189, upload-time = "2026-10-15T14:48:08.611Z" },
+    { url = "https://files.pythonhosted.org/packages/c5/31/ba05635977ff16e379fb9e82d95be4064eb3f03ff5ba04f7a95f609f0940/neo4j_rust_ext-5.28.8.0-cp310-cp310-win_amd64.whl", hash = "sha256:46daeb62170f816a2a1dbd8b5880697b7104a8a2edfef2d105beb84b182eb781", size = 678159, upload-time = "2026-10-15T14:48:09.83Z" },
+    { url = "https://files.pythonhosted.org/packages/e4/49/4090b2b9b2d21bfaf00a9d52fe20a80bdb3c8bbcd5f626275e2c7d0fefd7/neo4j_rust_ext-5.28.8.0-cp310-cp310-win_arm64.whl", hash = "sha256:0ae00ee1ac6d61751810b72cbd21d42864be8c78f18175b7365e94957dae6fd3", size = 156962, upload-time = "2026-10-15T14:48:11.266Z" },
+    { url = "https://files.pythonhosted.org/packages/44/9b/af31c815b77dc93db18995b76fb4ce6b70a172e61e1ccb62d9f957878175/neo4j_rust_ext-5.28.8.0-cp311-cp311-macosx_10_12_x86_64.whl", hash = "sha256:8cd845fd58527328cdb157161ebfccdcd009e595dbcb34a8070984bcd6012c00", size = 699074, upload-time = "2026-10-15T14:48:12.555Z" },
+    { url = "https://files.pythonhosted.org/packages/d4/c2/f5279414916e32ba023db9c40185df74c3992c4887a60f12e86aa8d3d0a2/neo4j_rust_ext-5.28.8.0-cp311-cp311-macosx_11_0_arm64.whl", hash = "sha256:3ceba60551e32c4a180d64b31092a9866b00082bc4ed21c381073843a35b31d4", size = 712265, upload-time = "2026-10-15T14:48:13.856Z" },
+    { url = "https://files.pythonhosted.org/packages/a0/ff/a52e5b35be1dab8d04db0dd9b6013d62530d5bd248f772fdd8d41ac4039f/neo4j_rust_ext-5.28.8.0-cp311-cp311-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:d8bf3edd2eeb6c17d4afe0dc5b8d3fd6a03a1c07759537832813f046469604bc", size = 300501, upload-time = "2026-10-15T14:48:15.287Z" },
+    { url = "https://files.pythonhosted.org/packages/f9/49/d0a7da48794e18c281ed741c634d4352a163fe027c3213507e19981e53a7/neo4j_rust_ext-5.28.8.0-cp311-cp311-manylinux_2_17_armv7l.manylinux2014_armv7l.whl", hash = "sha256:fcd3f3c1abb40760f801aa61ae75c03722d0f8dbc0fb3e9fc44d66a307599db5", size = 303600, upload-time = "2026-10-15T14:48:16.485Z" },
+    { url = "https://files.pythonhosted.org/packages/2a/4b/a6eaa24d4ff5101ca43bde9b535c6238fb71ec261a915ef58aa09fe26b02/neo4j_rust_ext-5.28.8.0-cp311-cp311-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:f234405aeaac507da6043de7019dc2955946911ffdf063f3f7694b4372055779", size = 299176, upload-time = "2026-10-15T14:48:17.761Z" },
+    { url = "https://files.pythonhosted.org/packages/73/d7/954a888ce9d53fe38c3aea33231be879091ff5f398176a53a81ba5d7902a/neo4j_rust_ext-5.28.8.0-cp311-cp311-musllinux_1_2_x86_64.whl", hash = "sha256:b867c3f5c22005fb07afdbf7e0c8557e85db76a99f75b38a287bf996cff99103", size = 509799, upload-time = "2026-10-15T14:48:19.206Z" },
+    { url = "https://files.pythonhosted.org/packages/5b/64/a34cb07ee487f948061b2a02fb83e591e2032a10fc3379fc100477b4858a/neo4j_rust_ext-5.28.8.0-cp311-cp311-win32.whl", hash = "sha256:a012f2ebb627e858086fdfe6384cca630aa4a396158bd94536f374739cafdb2b", size = 740227, upload-time = "2026-10-15T14:48:20.721Z" },
+    { url = "https://files.pythonhosted.org/packages/61/e0/a0eebe2d9b7dd74e57948e505e1a1bbdb77e5f4662ca88f9783db09c1bfe/neo4j_rust_ext-5.28.8.0-cp311-cp311-win_amd64.whl", hash = "sha256:cc86a6a83fd674da8caabb75dc58c6a07e00ff9e4907b6f932711795b2aa642c", size = 677481, upload-time = "2026-10-15T14:48:22.063Z" },
+    { url = "https://files.pythonhosted.org/packages/7d/6d/3ea5bf30bd0239b3d6eae7aa18a50512c53943ed005af2e910ac9b1c0e8c/neo4j_rust_ext-5.28.8.0-cp311-cp311-win_arm64.whl", hash = "sha256:010ddd3907c275ba3359de77a941d6ae828f5b52bfe33d4b11a939b7ab456bae", size = 156543, upload-time = "2026-10-15T14:48:23.527Z" },
+    { url = "https://files.pythonhosted.org/packages/59/80/396781e5dc4adca7d5f7ea470c266e9c3940af939933272e8d6927bc7f2a/neo4j_rust_ext-5.28.8.0-cp312-cp312-macosx_10_12_x86_64.whl", hash = "sha256:0703a94da3d35419feb907ab7d1cb6068b111a8eaccfa91b7afec55f337b8786", size = 704067, upload-time = "2026-10-15T14:48:24.781Z" },
+    { url = "https://files.pythonhosted.org/packages/fc/36/5351eb8f05cec5b47f0bf18a072e70cc99dac247df1510452df280519e92/neo4j_rust_ext-5.28.8.0-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:ada724ede73fef4e2dff8a8477d759e289a3c74cf3899c2c9fa08f90ca4022b7", size = 702742, upload-time = "2026-10-15T14:48:26.015Z" },
+    { url = "https://files.pythonhosted.org/packages/63/7e/e3ba8f3394bc79b9f01ebb2c819373eae96f16f1afd3af82dc1879a071e8/neo4j_rust_ext-5.28.8.0-cp312-cp312-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:4fa9636e01de54b6a47ea23003f88e315e4da1f8d2c08d40dbcffa05f51b9d9b", size = 297470, upload-time = "2026-10-15T14:48:27.27Z" },
+    { url = "https://files.pythonhosted.org/packages/6c/69/1e06d3fed1c54db3c893dc83570b6632633d5644dd249437da8c0f20f201/neo4j_rust_ext-5.28.8.0-cp312-cp312-manylinux_2_17_armv7l.manylinux2014_armv7l.whl", hash = "sha256:6103385443f0ca2212be428cb194b4732e43063c005197160ce0cfa9116ff4b6", size = 300589, upload-time = "2026-10-15T14:48:28.38Z" },
+    { url = "https://files.pythonhosted.org/packages/4f/9e/9830ce1d9ed255862e2d803669834c1f89621cb94b472c3cbd209ea57425/neo4j_rust_ext-5.28.8.0-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:8c94d40eede56f4210081e46e7c4277cf3acc1112688fcccd6784cabdec07cef", size = 295734, upload-time = "2026-10-15T14:48:29.53Z" },
+    { url = "https://files.pythonhosted.org/packages/59/87/e81d9ad3c4fc365c59edd8acf52684aaf2800169d6287fe8545ff601bcc0/neo4j_rust_ext-5.28.8.0-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:9eec4f114147443a817d439d23d030c4a1a09cc857345384ac81ac7313fcb5e0", size = 503765, upload-time = "2026-10-15T14:48:30.794Z" },
+    { url = "https://files.pythonhosted.org/packages/0a/51/daa2c526f2e0c711735cdad76ca51b393eba8b1f258ef6ec729b91fa754e/neo4j_rust_ext-5.28.8.0-cp312-cp312-win32.whl", hash = "sha256:5d75227e56edcd4f789b6951d0db5f2c46e65fd2587b07249d900411c87a7b88", size = 732808, upload-time = "2026-10-15T14:48:32.071Z" },
+    { url = "https://files.pythonhosted.org/packages/7f/9f/08e6b324dbb1c45592520265a91db2ad20c5704b9d80959157ca2f3edb13/neo4j_rust_ext-5.28.8.0-cp312-cp312-win_amd64.whl", hash = "sha256:c3a144699cc095a93e3cc8a7b3e379a7cf9d70558197f46df39e7e6a2eb052bf", size = 668855, upload-time = "2026-10-15T14:48:33.811Z" },
+    { url = "https://files.pythonhosted.org/packages/dd/00/aabb86a8e23c874dcb904dba28b5e137555a0339daeb0b153d444bd8dee8/neo4j_rust_ext-5.28.8.0-cp312-cp312-win_arm64.whl", hash = "sha256:1e065fb11fdc8e2c44d11c6f92a8c55adfb5b90f5954bd9007ed22895622ec0c", size = 151899, upload-time = "2026-10-15T14:48:35.093Z" },
+    { url = "https://files.pythonhosted.org/packages/f4/6d/011a465b500d265718e58c7c60bd43b103c9bba3924d2c15653d3cfa0d0e/neo4j_rust_ext-5.28.8.0-cp313-cp313-macosx_10_12_x86_64.whl", hash = "sha256:84e8f84f395a73193cc6452a5e4a0c4da1cfa0c41d70cb2bbb3918893813cbe2", size = 702535, upload-time = "2026-10-15T14:48:36.44Z" },
+    { url = "https://files.pythonhosted.org/packages/10/22/c0ffc33aa058bd0224835b2752e3c47f3ad4655f88387eef9213f7e59b1b/neo4j_rust_ext-5.28.8.0-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:1624a67733567956e66bbeb7446628be6c68de2539e6b645044d0c891b3c6312", size = 700777, upload-time = "2026-10-15T14:48:37.9Z" },
+    { url = "https://files.pythonhosted.org/packages/c7/af/7b5e2e3be7916781d42ebe2c18c3af2b50a8d253c82028de8ad788f194ea/neo4j_rust_ext-5.28.8.0-cp313-cp313-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:47363834748c5b530701eaeb3d8b9b454a2d8d1155b6d6bb63767f56f5250e93", size = 297451, upload-time = "2026-10-15T14:48:39.444Z" },
+    { url = "https://files.pythonhosted.org/packages/f3/0d/02af0102eff95a128fc4d0103acd4b7f91d63d4a5e4daafc487cf9059979/neo4j_rust_ext-5.28.8.0-cp313-cp313-manylinux_2_17_armv7l.manylinux2014_armv7l.whl", hash = "sha256:a23d6a30f149f66bb484da1eba3869b57f69d3b8d5cf028a3033b038deebb9cc", size = 300605, upload-time = "2026-10-15T14:48:40.823Z" },
+    { url = "https://files.pythonhosted.org/packages/78/d3/1502521a8e11b618cb6c2cc0679bac94c1ed9a0041d550288b62914413d7/neo4j_rust_ext-5.28.8.0-cp313-cp313-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:e81548256319f48e011e2aad2cf0f12ea7245cad95b743f678374223c14960ec", size = 295521, upload-time = "2026-10-15T14:48:42.059Z" },
+    { url = "https://files.pythonhosted.org/packages/d2/cf/790e1ecc827324a3da646eb16900fa0a76119ee44de6040c897c0161e677/neo4j_rust_ext-5.28.8.0-cp313-cp313-musllinux_1_2_x86_64.whl", hash = "sha256:366a5cd65f1da1e5016e70d0cb77a5b4be992575ac3539af8287bf55abba857c", size = 505136, upload-time = "2026-10-15T14:48:43.587Z" },
+    { url = "https://files.pythonhosted.org/packages/8e/cf/f7edfa99f625bf5d2e52e3bdccad107ef123b8d85b19c909ce92b04ff1d8/neo4j_rust_ext-5.28.8.0-cp313-cp313-win32.whl", hash = "sha256:7f79a888ebd820c1fb3528135ac6fe10d85c7efa974edefc0d32870938a3bcd9", size = 732865, upload-time = "2026-10-15T14:48:45.084Z" },
+    { url = "https://files.pythonhosted.org/packages/dc/9f/737a44a810a7e0360a17082b6ad0d13e510014364537f80ae96537caa961/neo4j_rust_ext-5.28.8.0-cp313-cp313-win_amd64.whl", hash = "sha256:b9ea69b1e5ceacad04a05d13ffddaac6500c8793e8ff0f76202136b6afe816a0", size = 668495, upload-time = "2026-10-15T14:48:46.861Z" },
+    { url = "https://files.pythonhosted.org/packages/eb/18/5201ea10d8e719ac2b236c30faa60ff007b5c93ce8eb3dab41e7ca601d10/neo4j_rust_ext-5.28.8.0-cp313-cp313-win_arm64.whl", hash = "sha256:d0bd0c39f6f4bf6293c01b64747ea4d2c30eb034087134f7a35d2d795c062cd5", size = 152568, upload-time = "2026-10-15T14:48:48.164Z" },
 ]
 
 [[package]]

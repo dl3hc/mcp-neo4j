@@ -7,6 +7,7 @@ requires-python = ">=3.10"
 dependencies = [
     "fastmcp>=2.9.0,<3",
     "neo4j>=5.26.0",
+    "neo4j-rust-ext>=5.26.0",       # the same driver, reads results several times faster
     "pydantic>=2.10.1",
     "starlette>=0.28.0",
 ]
