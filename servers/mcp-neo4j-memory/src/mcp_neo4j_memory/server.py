@@ -55,11 +55,12 @@ class NoticeWrites(Middleware):
 
 
 class SearchFirstMCP(FastMCP):
-    """Tells clients that load tools on demand (Claude Code) to have only the two search tools at hand from the start.
+    """Tells clients that load tools on demand (Claude Code) to have only the tools for searching and
+    following edges at hand from the start.
 
     A client that does not know the mark ignores it. fastmcp 2.10 has no option for `_meta` of a tool yet.
     """
-    AT_START = ("search_memories", "find_memories_by_name")
+    AT_START = ("search_memories", "find_memories_by_name", "find_path", "get_neighbors")
 
     async def _mcp_list_tools(self, *args, **kwargs):
         tools = await super()._mcp_list_tools(*args, **kwargs)
