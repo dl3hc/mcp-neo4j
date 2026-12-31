@@ -1,5 +1,6 @@
 import pytest
 from unittest.mock import Mock, AsyncMock
+from fastmcp import Client
 from pydantic import ValidationError
 
 from mcp_neo4j_memory.server import format_namespace, create_mcp_server
@@ -103,6 +104,15 @@ class TestNamespacing:
         
         for expected_tool in expected_default_tools:
             assert expected_tool in default_tools.keys(), f"Default tool {expected_tool} not found"
+
+    @pytest.mark.asyncio
+    async def test_only_the_search_tools_are_loaded_at_the_start(self, mock_memory):
+        """As a client sees it, with a namespace: a write tool at the start costs every session thousands of tokens."""
+        async with Client(create_mcp_server(mock_memory, namespace="team")) as client:
+            tools = await client.list_tools()
+        at_start = {t.name for t in tools if t.meta["anthropic/alwaysLoad"]}
+        assert at_start == {"team-search_memories", "team-find_memories_by_name"}
+        assert len(tools) > 10
 
     @pytest.mark.asyncio
     async def test_namespace_tool_functionality(self, mock_memory):

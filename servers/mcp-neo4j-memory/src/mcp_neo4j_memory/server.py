@@ -54,6 +54,20 @@ class NoticeWrites(Middleware):
                 self.semantic.changed()
 
 
+class SearchFirstMCP(FastMCP):
+    """Tells clients that load tools on demand (Claude Code) to have only the two search tools at hand from the start.
+
+    A client that does not know the mark ignores it. fastmcp 2.10 has no option for `_meta` of a tool yet.
+    """
+    AT_START = ("search_memories", "find_memories_by_name")
+
+    async def _mcp_list_tools(self, *args, **kwargs):
+        tools = await super()._mcp_list_tools(*args, **kwargs)
+        for tool in tools:
+            tool.meta = {**(tool.meta or {}), "anthropic/alwaysLoad": tool.name.endswith(self.AT_START)}
+        return tools
+
+
 def create_mcp_server(memory: Neo4jMemory, namespace: str = "", usage_log: Optional[UsageLog] = None,
                       log_calls: bool = False) -> FastMCP:
     """Create an MCP server instance for memory management.
@@ -62,7 +76,7 @@ def create_mcp_server(memory: Neo4jMemory, namespace: str = "", usage_log: Optio
     """
 
     namespace_prefix = format_namespace(namespace)
-    mcp: FastMCP = FastMCP("mcp-neo4j-memory", stateless_http=True)
+    mcp: FastMCP = SearchFirstMCP("mcp-neo4j-memory", stateless_http=True)
     locking = Neo4jLocking(memory.driver)
     traversal = Neo4jTraversal(memory.driver)
     history = getattr(memory, "history", True)
